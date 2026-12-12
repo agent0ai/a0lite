@@ -81,6 +81,8 @@ async def answer(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> 
             handling.add(task := asyncio.create_task(receive(json.loads(line), lambda message: writer.write(chat.line(message).encode()))))
             task.add_done_callback(handling.discard)
         await asyncio.gather(*handling, return_exceptions=True)  # what is still answered when the other side is done sending
+    except ConnectionError:  # the other side is gone before its answer, as when a command ended the shell it was sent from
+        pass
     finally:
         writer.close()
 

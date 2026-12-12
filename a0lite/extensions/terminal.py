@@ -8,6 +8,7 @@ with what was printed so far, and the agent waits on, types an answer or resets 
 import asyncio
 import atexit
 import codecs
+import contextlib
 import os
 import pty
 import re
@@ -20,15 +21,20 @@ import time
 from pathlib import Path
 
 from core import config, ui
+from core.commands import command
 from core.extensions import Call, after, before, extensible
 
-from . import tools
+from . import agent, session, tools
+from . import input as box
+from .progress import WIDE, span
 from .tools import Result, shorten, tool
 
 TIMES = {  # seconds until control goes back: without any output, without new output, in total, quiet at a question
     "run": (30, 30, 240, 2),
     "wait": (120, 60, 600, 2),
 }
+SHOWN = 100  # characters of a command in the list of sessions, where no window cuts it
+HEAD = "#   BG  Time      Command"  # of that list
 GRACE = 1  # seconds a background command is followed, so one that ends or fails at once is answered at once
 DIALOG = re.compile(r"y/n|yes/no|:\s*$|\?\s*$", re.I)  # what a last line looks like when a program asks
 CODES = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]|[\x00-\x08\x0b-\x0c\x0e-\x1f\x7f]")
@@ -60,6 +66,7 @@ class Shell:
         self.turn = asyncio.Lock()  # calls to one shell take turns, in the order they came
         self.started = False  # whether its first prompt was waited for
         self.background = False  # whether the agent was promised a message when what runs here ends
+        self.command, self.since = "", 0.0  # what was last run here, and when it started
         argv, env = spawn(marker)
         self.pid, self.master = pty.fork()
         if not self.pid:  # the child becomes the shell, with the pseudo-terminal as its terminal
@@ -109,13 +116,20 @@ class Shell:
         return self.code
 
     def close(self) -> None:
-        """End the shell: it is asked to hang up, which it passes on to what it started, then killed."""
+        """End the shell: it is asked to hang up, which it passes on to what it started, then killed. A shell that
+        waits for a command ends without telling it, so what runs in the foreground is told here, once the shell is
+        gone and cannot go on with the rest of the script."""
+        job = None
+        with contextlib.suppress(OSError):
+            job = os.tcgetpgrp(self.master)
         for sign in (signal.SIGHUP, signal.SIGKILL):
             for _ in range(20):
                 if self.exited() is not None:
                     break
                 os.kill(self.pid, sign)
                 time.sleep(0.05)
+        with contextlib.suppress(OSError):
+            job and os.killpg(job, signal.SIGHUP)
         self.loop.remove_reader(self.master)
         os.close(self.master)
         self.script.unlink(missing_ok=True)
@@ -140,11 +154,11 @@ async def follow(shell: Shell, mode: str) -> Result:
         elif (code := shell.exited()) is not None:
             note = f"[The shell exited with code {code}. The next command starts a new one.]"
         elif now - start > total:
-            note = f"[Still running after {total} seconds. Call without arguments to wait for more output, or reset.]"
+            note = f"[Still running after {total} seconds. Call without arguments to wait for more output, `background` true to be notified when it ends; reset true for fresh shell.]"
         elif not got and now - start > first:
-            note = f"[No output for {first} seconds, it may still be running. Call without arguments to wait, or reset.]"
+            note = f"[No output for {first} seconds, it may still be running. Call without arguments to wait, `background` true to be notified when it ends; reset true for fresh shell.]"
         elif got and now - last > between:
-            note = f"[No new output for {between} seconds, it may still be running. Call without arguments to wait, or reset.]"
+            note = f"[No new output for {between} seconds, it may still be running. Call without arguments to wait, `background` true to be notified when it ends; reset true for fresh shell.]"
         elif got and now - last > dialog and asks:
             note = "[It seems to wait for an answer. Type one with `input` alone, \"\\n\" for Enter, or call without arguments to wait if it does not.]"
         else:
@@ -162,7 +176,7 @@ PARAMETERS = {
         "input": {"type": "string", "description": "Text typed into running program, Enter added; \"\\n\" is Enter alone"},
         "reset": {"type": "boolean", "description": "End session and all in it first"},
         "session": {"type": "integer", "description": "Session number, default 0; other number is other shell"},
-        "background": {"type": "boolean", "description": "Start command and return at once"},
+        "background": {"type": "boolean", "description": "Run command in background, or move running session to background without command"},
     },
 }
 
@@ -170,12 +184,8 @@ PARAMETERS = {
 WORDS = re.compile(r"""'[^']*'?|"(?:\\.|[^"\\])*"?|&&|[^\s|;&()'"]+|\s+|.""")  # of a command line: quoted text, words, and what parts them
 
 
-@after("extensions.progress.tint")
-def syntax(call: Call) -> None:
-    """A command in its step's row: what is run in blue, options in purple, quoted text in green, the rest muted."""
-    step, text = call.args
-    if step.tool != "terminal":
-        return
+def colored(text: str) -> str:
+    """A command in its colors: what is run in blue, options in purple, quoted text in green, the rest muted."""
     out, lead = [], True  # lead: the next word is what is run
     for word in WORDS.findall(text):
         quoted, option = word[0] in "'\"", word[0] == "-"
@@ -183,7 +193,15 @@ def syntax(call: Call) -> None:
         color = "green" if quoted else "blue" if named else "purple" if option else "muted"
         lead = word in ("|", ";", "(", "&&") or lead and (word.isspace() or "=" in word)  # behind `A=1` it still comes
         out.append(word if word.isspace() else ui.paint(word, color))
-    call.result = "".join(out)
+    return "".join(out)
+
+
+@after("extensions.progress.tint")
+def syntax(call: Call) -> None:
+    """A command in its step's row is colored."""
+    step, text = call.args
+    if step.tool == "terminal":
+        call.result = colored(text)
 
 
 @tool("terminal", config.prompt("terminal"), PARAMETERS)
@@ -215,10 +233,11 @@ async def call(shell: Shell, command: str, input: str, reset: bool, background: 
         shell.send(input.removesuffix("\\n").removesuffix("\n") + "\n")  # "\n" is Enter alone, also when a model writes the two characters
     elif not shell.busy and not (shell.text + shell.pending).strip():  # output of a command that ended between calls is still handed over
         return "[The session was reset.]" if reset else "[Nothing is running in this session.]"
-    shell.busy = shell.busy or bool(command or input)
-    shell.background = shell.background or bool(command and background)
+    if not shell.busy and (command or input):  # it starts now
+        shell.busy, shell.command, shell.since = True, command or input, time.monotonic()
+    shell.background = shell.background or background and shell.busy
     try:
-        if command and background:  # its output stays in the shell, for the message that comes when it ends
+        if background:  # its output stays in the shell, for the message that comes when it ends
             return await asyncio.wait_for(follow(shell, "run"), GRACE)
         return await follow(shell, "run" if command or input else "wait")
     except TimeoutError:
@@ -230,6 +249,52 @@ async def call(shell: Shell, command: str, input: str, reset: bool, background: 
         raise asyncio.CancelledError(*[text] * bool(text)) from None
     finally:  # what ended in a call was handed over there, and needs no message
         shell.background = shell.background and shell.busy and shell.exited() is None
+
+
+@extensible
+def running() -> dict[int, Shell]:
+    """The sessions in which a command runs, by number."""
+    for shell in shells.values():
+        shell.absorb()  # one that ended since it was last looked at no longer runs
+    return {number: shell for number, shell in sorted(shells.items()) if shell.started and shell.busy and shell.exited() is None}
+
+
+@extensible
+def listing(screen: bool = False) -> list[str]:
+    """The sessions in which a command runs as a table, under HEAD: the number, `Y` when in the background, how long
+    it has run, and the command on one line as a step shows it. Plain, the command is its first SHOWN characters;
+    for the `screen` it has its colors and is cut where the window ends."""
+    rows = []
+    for number, shell in running().items():
+        text, lead = tools.flat(shell.command), f" {'NY'[shell.background]:<3} {span(time.monotonic() - shell.since):<9} "
+        if screen:
+            rows.append(ui.paint(f"{number:<3}", "1") + lead + colored(text[:WIDE]) + ui.CUT)
+        else:
+            rows.append(f"{number:<3}" + lead + (text if len(text) <= SHOWN else text[:SHOWN] + "…"))
+    return [ui.paint(HEAD, "highlight", True) if screen else HEAD] * bool(rows) + rows
+
+
+@after("extensions.compact.summary")
+def remind(call: Call) -> None:
+    """A compaction: the summary is followed by the sessions that still run, which it may not name."""
+    if lines := listing():
+        call.result += "\n\nterminal sessions still running:\n" + "\n".join(lines)
+
+
+@command("terminals", "List the terminal sessions that run a command", "terminal", options={"kill": "End one or all of them: kill <session>|all"})
+def terminals(args: str) -> None:
+    if not args:
+        return ui.write("\n".join(listing(session.local())) or "No running terminals")
+    verb, _, which = args.partition(" ")
+    ended = [number for number in running() if which.strip() in ("all", str(number))]
+    if verb == "kill" and which.strip() == "all" and not ended:
+        return ui.write("No running terminals")
+    if verb != "kill" or not ended:
+        raise ValueError("Give a session that runs a command: terminals kill <session>|all")
+    for number in ended:
+        shells.pop(number).close()
+    agent.note(f"/terminals {args}", f"Ended terminal session{'s' * (len(ended) > 1)} {', '.join(map(str, ended))}")
+    box.refresh()
 
 
 @atexit.register

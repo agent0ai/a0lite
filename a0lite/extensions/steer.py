@@ -123,7 +123,7 @@ def pause_now(args: str) -> None:
         pause()
 
 
-@command("message", "Send the agent a message, also from outside the session: message [--queue] <text>")
+@command("message", "Send the agent a message, also from outside the session: message <text>", options={"--queue": "Send it when the answer is done: --queue <text>"})
 def message(args: str) -> None:
     """A message for the agent, as if it was entered: during an answer it joins the turn behind its next tool calls,
     or with `--queue` waits for the turn to end; otherwise it starts a turn. One from outside the session is marked."""

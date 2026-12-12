@@ -49,6 +49,13 @@ def short(tokens: int) -> str:
 
 
 @extensible
+def summary(text: str) -> str:
+    """What takes the place of the conversation: the model's summary inside `prompts/compaction-summary.md`.
+    Extensions add what the model has to know besides."""
+    return config.prompt("compaction-summary").replace("{summary}", text)
+
+
+@extensible
 async def compact(instructions: str = "") -> None:
     """Replace the conversation by a summary of it that the model writes; a system prompt at its start stays."""
     await agent.work(summarize, instructions)
@@ -59,10 +66,10 @@ async def summarize(instructions: str) -> None:
     was = size()
     agent.state("Compacting")
     ask = {"role": "user", "content": f"{prompt()}\n\n{instructions}".strip()}
-    summary = await llm.complete([*agent.messages, ask], lambda text: None)
+    reply = await llm.complete([*agent.messages, ask], lambda text: None)
     agent.count(llm.usage)
     start = [agent.opening()] if agent.messages[0]["role"] == "system" else []  # the system prompt as things are now
-    agent.restart([*start, {"role": "user", "content": config.prompt("compaction-summary").replace("{summary}", summary["content"])}])
+    agent.restart([*start, {"role": "user", "content": summary(reply["content"])}])
     counted = (0, 0)
     ui.write(f"Context compacted {short(was)} to {short(size())} tokens")
 

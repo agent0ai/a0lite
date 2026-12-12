@@ -10,6 +10,7 @@ from .input import Box, asking, run
 FIELD = "reasoning_effort"  # where most providers take the level
 LEVELS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
 DEFAULT = "default"  # no level is sent: the model thinks as much as it does by itself
+OPTIONS = {DEFAULT: "As much as the model thinks by itself"} | dict.fromkeys(LEVELS, "")  # what is offered where the command is typed
 
 
 @extensible
@@ -27,12 +28,12 @@ def level() -> str:
     return found or DEFAULT
 
 
-@command("reasoning", "How much the model thinks: reasoning, or reasoning <level>", "thinking", "effort")
+@command("reasoning", "How much the model thinks: reasoning, or reasoning <level>", "thinking", "effort", options=OPTIONS)
 async def reasoning(args: str) -> None:
     field, levels = known()
     if not args and not asking():
         return ui.write(level())
-    choices = [(DEFAULT, "As much as the model thinks by itself"), *((name, "") for name in levels)]
+    choices = [(DEFAULT, OPTIONS[DEFAULT]), *((name, "") for name in levels)]
     pick = [DEFAULT, *levels].index(level()) if level() in levels else 0
     label = "Reasoning, and /reasoning <level> for a level that is not listed"
     if not (chosen := args.strip() or await run(Box(label=label, choices=choices, pick=pick))):

@@ -221,6 +221,31 @@ class ToolsTest(unittest.IsolatedAsyncioTestCase):
                 await background.watch
                 self.assertEqual(answered.call_args.args[0], "[system] Background session 7 has finished\nbye")
                 self.assertIn("[system] Background session 7 has finished", wrote.call_args.args[0])  # between turns the first line says why the agent goes on
+            with mock.patch.dict(self.terminal.TIMES, run=(0.3, 1, 2, 1)):
+                await run(command="sleep 5", session=9)
+                self.assertIn("`background` true to be notified", (await run(command="sleep 1.5; echo moved\necho more", session=8))[0])
+            self.assertEqual(await run(session=8, background=True), ("[Running in the background. A message comes when it ends.]", None))  # one that runs is moved
+            self.assertRegex("\n".join(self.terminal.listing()), r"^#   BG  Time      Command\n8   Y   \ds        sleep 1.5; echo moved echo more\n9   N   \ds        sleep 5$")
+            with mock.patch.object(self.terminal, "SHOWN", 7), mock.patch.object(self.terminal.ui, "paint", lambda text, color, bold=False: f"<{color}{'!' * bold}>{text}"):
+                self.assertTrue(self.terminal.listing()[1].endswith(" sleep 1…"))
+                head, row, _ = self.terminal.listing(True)  # for the screen: in colors, cut by whoever lays it out
+                self.assertEqual((head, row[:6], row[21:]), ("<highlight!>#   BG  Time      Command", "<1>8  ", "<blue>sleep <muted>1.5<muted>; <blue>echo <muted>moved <muted>echo <muted>more" + self.terminal.ui.CUT))
+            import extensions.compact as compact
+
+            told = compact.summary("was done")  # a compaction: the model is told what still runs
+            self.assertRegex(told, r"was done\n\nterminal sessions still running:\n#   BG  Time      Command\n8   Y   \ds        sleep 1.5; echo moved echo more\n9 ")
+            await asyncio.sleep(1.2)
+            self.assertEqual(await background.ended(), ["[system] Background session 8 has finished\nmoved\nmore"])
+            self.assertEqual(await run(session=8, background=True), ("[Nothing is running in this session.]", True))
+            with self.assertRaises(ValueError):
+                self.terminal.terminals("kill 8")
+            await run(command="sh -c 'trap \"touch hung; exit\" HUP; sleep 5 & wait'", session=10, background=True)
+            self.terminal.terminals("kill all")
+            self.assertEqual((self.terminal.listing(), list(self.terminal.shells), wrote.call_args.args[0]), ([], [0, 5, 6, 7, 8], "Ended terminal sessions 9, 10"))
+            self.terminal.terminals("kill all")  # with none left it says so, and is no error
+            self.assertEqual(wrote.call_args.args[0], "No running terminals")
+            await asyncio.sleep(0.2)
+            self.assertTrue((self.home / "hung").exists())  # what ran in a session that ended was told to hang up
 
     async def test_messages_entered_during_an_answer_wait_or_queue_and_move_by_key(self):
         import extensions.input as box

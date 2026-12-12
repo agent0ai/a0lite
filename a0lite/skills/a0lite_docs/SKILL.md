@@ -38,6 +38,7 @@ It runs inside this very session, which `$A0LITE_SESSION` names, and prints what
 | `wait <minutes>` | Have your next turn start by itself then, and end this one: for work that runs meanwhile. A background terminal tells you by itself when it ends |
 | `cwd`, `cwd <path>` | The working directory of the session, or move the session to another one: A0 Lite reloads there, this chat goes on, and you are told the instructions that apply in the new place |
 | `message [--queue] <text>` | Send a message into this conversation from outside, see "Messages from outside" below |
+| `terminals`, `terminals kill <session> \| all` | Your terminal sessions that run a command, each with how long and what; end one or all, the one you call it from included: to end a session of yours use `reset` |
 | `sessions` | Ids of the running sessions |
 | `update check`, `update -y` | Whether a newer A0 Lite is released; install it and restart into it, this chat goes on. `update on \| off` sets whether a start looks for one. Update only when the user asks for it |
 | `wait <minutes>` | End your turn after it: you are asked to go on when the minutes are over. For something that runs long |

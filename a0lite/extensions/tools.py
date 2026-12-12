@@ -90,11 +90,16 @@ def group(count: int) -> None:
     """The next `count` steps run at the same time, as the calls of one answer do. Nothing here: whoever shows steps extends it."""
 
 
+def flat(text: str) -> str:
+    """A text as one line: control characters as `^C`, white space collapsed."""
+    text = " ".join(text.split()).translate(CONTROL)
+    return "".join(char for char in text if char.isprintable())
+
+
 @extensible
 def start(text: str, tool: str = "") -> Step:
-    """A step of that tool begins. Its text is one line: control characters as `^C`, white space collapsed."""
-    text = " ".join(text.split()).translate(CONTROL)
-    return Step("".join(char for char in text if char.isprintable()), tool)
+    """A step of that tool begins. Its text is one line (`flat`)."""
+    return Step(flat(text), tool)
 
 
 @extensible

@@ -56,7 +56,5 @@ def waited(call: Call) -> None:
 
 @after("extensions.statusline.items", order=-2)
 def item(call: Call) -> None:
-    for shell in terminal.shells.values():
-        shell.absorb()  # one that ended since it was last looked at no longer runs
-    running = sum(shell.started and shell.busy and shell.exited() is None for shell in terminal.shells.values())
+    running = len(terminal.running())
     call.result["terminals"] = Item(f"❯ {running}" if running else "", "Running terminals")
