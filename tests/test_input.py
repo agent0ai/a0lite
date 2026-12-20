@@ -119,6 +119,19 @@ class InputTest(unittest.TestCase):
         self.assertEqual(box.text, "draft")
         self.assertEqual(box_module.hints(box), ["↵ Send", "⇧↵ Line", "^Z Undo"])
 
+    def test_recalled_command_leaves_arrows_to_history_until_edited(self):
+        commands.command("hello", "Say hello")(lambda args: None)
+        box = Box(history=["first", "/hello"])
+        press(box, "up")
+        press(box, "up")
+        self.assertEqual(box.text, "first")
+        press(box, "down")
+        press(box, "down")
+        self.assertEqual(box.text, "/hello")
+        self.assertEqual(box_module.completions(box), [])
+        press(box, "backspace")
+        self.assertEqual(box_module.completions(box), [("/hello", "Say hello")])
+
     def test_menu_filters_picks_and_completes(self):
         commands.command("hello", "Say hello", "hi")(lambda args: None)
         commands.command("help", "List commands")(lambda args: None)

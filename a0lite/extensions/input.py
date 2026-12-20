@@ -231,6 +231,8 @@ def completions(box: Box) -> list[tuple[str, str]]:
         return [entry for entry in box.choices if all(word in " ".join(entry).lower() for word in words)]
     if not text.startswith("/") or "\n" in text:
         return []
+    if box.past is not None and text == box.history[box.past]:
+        return []
     name, space, word = text[1:].partition(" ")
     if space:
         options = cmd.options if (cmd := commands.find(name)) else {}
