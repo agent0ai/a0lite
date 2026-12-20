@@ -51,6 +51,7 @@ model = ""
 started = 0.0
 held = 0.0  # when the response came to stand still, as paused: that time is not counted
 tokens = [0, 0, 0]  # in this response: requests to the model, tokens sent, tokens received
+last_outcome = ""  # how the last response ended
 ticker: asyncio.Task | None = None
 works = 0  # of the model that run, one inside the other: the outermost is the response
 
@@ -256,6 +257,14 @@ async def animate() -> None:
 
 
 @extensible
+def status() -> str:
+    """The response's activity, independent of the current step."""
+    if ticker:
+        return "Paused" if doing == "Paused" else "Working"
+    return "Failed" if last_outcome == "Failed" else "Idle"
+
+
+@extensible
 def begin() -> None:
     """A response starts, and its clock runs."""
     global ticker, started
@@ -348,14 +357,15 @@ def finish(step: Step, ok: bool | None) -> None:
 @extensible
 def end(outcome: str = "Done") -> None:
     """The response is over: its line is written with how it ended, under the steps that still ran."""
-    global ticker
+    global ticker, last_outcome
     if not ticker:
         return
-    state("")
     ticker.cancel()
     for step in steps[:]:  # cut short
         tools.finish(step, False)
     ticker = None
+    last_outcome = outcome
+    state("")
     if partial:  # a reply that was cut off stays as far as it came
         say("")
     put([line(outcome, final=True)], "other")

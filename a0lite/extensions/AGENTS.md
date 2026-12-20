@@ -39,6 +39,7 @@ The bundled extensions: what A0 Lite does beyond dispatching and cannot be turne
 | `github.py` | GitHub as a plugin source: a plugin's `plugin.json` and files, a token for private ones |
 | `statusline.py` | The status line above the input box, its items and their look; `/statusline`: which items are shown and in what order |
 | `title.py` | `/title`: a name for the chat |
+| `window.py` | Interactive terminal title and agent state |
 
 ## Local Contracts
 
@@ -237,6 +238,7 @@ text = await run(Box(label="Chat name"))
 
 ### Progress (`progress.py`)
 
+- `status()` reports `Working` or `Paused` during a response, otherwise `Failed` if the last response failed or `Idle`. `end` sets the outcome before clearing `state` so observers see the final status immediately.
 - A turn of the agent is written as it happens, every row starting at the left edge: a reply of the model goes into the scrollback as it arrives, every piece that is whole as its markdown (`source(text)`, written with the mark `md`), with an empty row before and after, and a row per step when the step ends, or what `mode()` says of it. Both are laid out for the window by `input.layout`, again when it changes width.
 - What is not whole yet is in `input.live`, drawn above the box and not recorded: the row of marks that still grows, the steps that run, what of the arriving reply is not written yet, and last, set apart by an empty row, the line of the response. A task redraws it ten times a second; of more than the terminal has room for, the end is drawn. The owner of `input.live` puts its own empty rows; the box adds none above it.
 - `line(text, final)` is the line of the response: the text, then in `muted` the model, the one in use when `state` was last told, how long the response has taken, the number of requests that were answered (`↻`) and, once a provider has counted them, the tokens sent (`↑`) and received (`↓`). Request and token counts use `ui.number` here, in the context status item, compaction and cache reports. While the response runs the text is what the model does, without a mark: `Thinking...`, `Writing...` once a piece of a reply or of a tool call has arrived, or `Working...` while it waits for its steps, as `shine(text, now)` gives it: bold in `highlight`, with a light that runs over it from left to right and then rests (`SHINE`: 3 characters from its middle, where it is white, to its edge, 12 characters a second, a rest of 10), each character moved toward white by `lit(color, light)`, which `glow` uses too; a color that is not given as red, green and blue stays as it is. It is written once, when the response ends, with how it ended and the mark and color `ENDS` has for that, bold and without a period, and then, ahead of the model, the time of day as `HH:MM`: `✔ Done` in `primary`, `■ Interrupted` in `primary`, or `▲ Failed` in `error`; `ENDS` also has `‖ Paused` in `primary`, a state that stands still, so it is drawn behind its mark, without the light and the time of day, and the time it takes is not counted; an outcome `ENDS` does not know gets `✻`.
@@ -407,6 +409,11 @@ text = await run(Box(label="Chat name"))
 
 - `title <text>` names the current chat: the text is kept as `title` in the chat's `meta` and saved with it; a chat not on disk yet is not written for it. `title` alone opens a dialog with the current title to edit, as `model` and `provider` ask for theirs; where the user cannot be asked, or when the dialog is left or changes nothing, it writes the current one. Outside a session there is no chat and it fails.
 - It adds the item `title`, `T <title>`, to `items`.
+
+### Window (`window.py`)
+
+- `codes(title, status)` returns OSC 2 (`<chat title or A0 Lite> - <status>`) and OSC 7501 (`app=a0lite`). Extend its result to add terminal codes. Only changes go to `ui.terminal`, never scrollback.
+- `Idle`, `Working` and `Blocked` report their lowercase names. A dialog (`input.open_box` / `close_box`) takes precedence. `Paused` reports `blocked`, `Failed` reports `error`. Shutdown clears the report and restores the previous title where supported.
 
 ## Work Guidance
 

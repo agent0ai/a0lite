@@ -40,6 +40,38 @@ class ChatTest(unittest.TestCase):
             self.assertEqual(result.stderr, "")
         return result.stdout if ok else result.stderr
 
+    def test_window_reports_changes_only_on_the_interactive_terminal(self):
+        from core import ui
+        from extensions import agent, input, progress, window
+
+        terminal = self.enterContext(mock.patch.object(ui, "terminal", io.StringIO()))
+        self.chat.update("title", "Test\x07\x1b\n")
+        self.assertEqual(terminal.getvalue(), "")
+        self.enterContext(mock.patch.object(ui, "marked", True))
+        self.chat.update("title", "")
+        self.chat.update("title", "Test\x07\x1b\n")
+        self.chat.update("title", "Test")
+
+        async def work():
+            progress.begin()
+            agent.state("Thinking")
+            with mock.patch.object(input, "restore", mock.Mock()), mock.patch.object(input, "draw"), mock.patch.object(input, "hide"):
+                dialog = input.Box(label="Choose")
+                input.open_box(dialog)
+                input.close_box(dialog)
+            progress.state("Paused")
+            progress.end("Failed")
+
+        with mock.patch.object(progress, "put"):
+            asyncio.run(work())
+        window.restore(None)
+        output = terminal.getvalue()
+        self.assertTrue(output.startswith("\x1b[22;2t\x1b]2;A0 Lite - Idle\x1b\\"))
+        self.assertIn("\x1b]2;Test - Idle\x1b\\", output)
+        self.assertTrue(output.endswith("\x1b]7501;state=clear\x1b\\\x1b[23;2t"))
+        states = [part.partition(":")[0] for part in output.split("state=")[1:-1]]
+        self.assertEqual(states, ["idle", "idle", "working", "blocked", "working", "blocked", "error"])
+
     def test_plugins_load_before_posix_backends(self):
         self.env["PYTHONPATH"] = str(self.home)
         (self.home / "sitecustomize.py").write_text("""import asyncio, os, sys

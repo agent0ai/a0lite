@@ -600,6 +600,7 @@ def keyboard() -> Callable[[], None]:
     return lambda: termios.tcsetattr(fd, termios.TCSADRAIN, saved)
 
 
+@extensible
 def open_box(box: Box) -> None:
     """Put a box on top of the others. The first one takes the keyboard, until `close` at exit."""
     global restore, window
@@ -613,6 +614,7 @@ def open_box(box: Box) -> None:
     draw(box)
 
 
+@extensible
 def close_box(box: Box) -> None:
     hide(clear=len(boxes) == 1)
     boxes.remove(box)
