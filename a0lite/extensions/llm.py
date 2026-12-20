@@ -6,7 +6,9 @@ An extension adds another API by adding a function to `APIS` and turning these m
 
 import asyncio
 import copy
+import fnmatch
 import functools
+import hashlib
 import http.client
 import json
 import re
@@ -50,6 +52,7 @@ class Provider:
     description: str = ""  # what tells it apart from the others, in a few words
     ask: list[str] = field(default_factory=list)  # fields the user is asked for when choosing it, such as `url`
     placement: str | None = None  # `first` or `last`: listed before or after the other providers
+    cache_breakpoints: list[str] = field(default_factory=list, kw_only=True)  # model name patterns
     _extras: dict[str, Any] = field(default_factory=dict)  # free space for extensions
 
 
@@ -71,7 +74,10 @@ def providers() -> dict[str, Provider]:
         key = values.get("key", "$" + re.sub(r"\W", "_", name).upper() + "_API_KEY")
         extra = values.get("body", {}), values.get("headers", {})
         shown = values.get("title", name), values.get("description", "")
-        found[name] = Provider(name, values["url"], key, values.get("api", "chat"), *extra, *shown, values.get("ask", []), values.get("placement"))
+        found[name] = Provider(
+            name, values["url"], key, values.get("api", "chat"), *extra, *shown, values.get("ask", []), values.get("placement"),
+            cache_breakpoints=values.get("cache_breakpoints", []),
+        )
     return found
 
 
@@ -163,13 +169,113 @@ def thought(reply: dict, text: str) -> dict:
     return reply
 
 
+@extensible
+def cache_breakpoints(provider: Provider, model: str) -> bool:
+    """Does this route need explicit prompt cache breakpoints?"""
+    return any(fnmatch.fnmatchcase(model, pattern) for pattern in provider.cache_breakpoints)
+
+
+@extensible
+def mark_cache(provider: Provider, model: str, body: dict) -> None:
+    """Mark the last tool, system text and latest conversation text, on request copies only."""
+    mark = {"cache_control": {"type": "ephemeral"}}
+    if tools := body.get("tools"):
+        body["tools"] = [*tools[:-1], {**mark, **tools[-1]}]
+    marked = set()  # system and conversation each get one breakpoint
+    for message in reversed(body["messages"]):
+        system = message["role"] in ("system", "developer")
+        if system in marked:
+            continue
+        content = message.get("content") or []
+        parts = [{"type": "text", "text": content}] if isinstance(content, str) else list(content)
+        for i in reversed(range(len(parts))):
+            if parts[i].get("type") == "text" and parts[i].get("text"):
+                parts[i] = {**mark, **parts[i]}
+                message["content"] = parts
+                marked.add(system)
+                break
+        if len(marked) == 2:
+            break
+
+
+TEXT_FIELDS = ("reasoning_content", "reasoning", "reasoning_text")
+rejected_fields: dict[str, set[str]] = {}  # route -> optional features the provider refused
+REJECTED = re.compile(r"unknown|unsupported|not (supported|allowed|permitted)|unrecognized|unexpected|extra_forbidden", re.I)
+
+
+def append_detail(details: list[dict], piece: dict) -> None:
+    """Join streamed reasoning blocks, including signatures that arrive after their text."""
+    last = details[-1] if details else None
+    if last and "index" in piece and last.get("index") != piece["index"]:
+        last = next((d for d in details if d.get("index") == piece["index"]), None)
+    if not last or any(last[k] != piece[k] for k in ("type", "id") if k in last and k in piece):
+        details.append(piece.copy())
+        return
+    for key, value in piece.items():
+        if key in ("text", "summary", "signature", "data") and isinstance(value, str):
+            value = (last.get(key) or "") + value
+        if value is not None:
+            last[key] = value
+
+
+@extensible
+def replay(messages: list[dict], outgoing: list[dict], route: str) -> set[str]:
+    """Restore reasoning on request copies. Return the names of the fields sent."""
+    sent = set()
+    for message, target in zip(messages, outgoing):
+        extra = message.get("_extras", {})
+        if message["role"] == "assistant" and extra.get("llm.route") == route:
+            field, value = extra["llm.replay"]
+            target[field] = value if value is not None else extra["llm.reasoning"]
+            sent.add(field)
+    return sent
+
+
+async def chat_events(provider: Provider, messages: list[dict], body: dict, route: str):
+    """Retry only an explicit field rejection before streaming, keeping other features intact."""
+    cache = "messages" not in body and "cache_control" not in body and cache_breakpoints(provider, body["model"])
+    rejected = rejected_fields.get(route, set()).copy()
+    while True:
+        request = body.copy()
+        sent = set()
+        if "messages" not in body:
+            request["messages"] = plain(messages)
+            if cache and "cache_control" not in rejected:
+                mark_cache(provider, body["model"], request)
+            if "replay" not in rejected:
+                sent = replay(messages, request["messages"], route)
+        started = False
+        try:
+            async for event in events(provider, "/chat/completions", request):
+                started = True
+                yield event
+        except RuntimeError as error:
+            text = str(error)
+            if started or not re.search(r"answered (400|422):", text) or not REJECTED.search(text):
+                raise
+            if cache and "cache_control" not in rejected and "cache_control" in text:
+                rejected.add("cache_control")
+            elif any(re.search(rf"\b{field}\b", text) for field in sent):
+                rejected.add("replay")
+            else:
+                raise
+        else:
+            if rejected:
+                rejected_fields[route] = rejected
+            return
+
+
 async def chat_completions(provider: Provider, model: str, messages: list[dict], on_text, tools) -> dict:
     """`POST /chat/completions`, streamed."""
     usage.clear()
     counted = {"stream": True, "stream_options": {"include_usage": True}}
-    body = {"model": model, "messages": plain(messages), **counted, **({"tools": tools} if tools else {}), **provider.body}
+    body = {"model": model, **counted, **({"tools": tools} if tools else {}), **provider.body}
+    model = body["model"]
+    # Bind replay to its origin without saving a possibly private URL in the chat.
+    route = hashlib.sha256(json.dumps([provider.name, provider.url, model]).encode()).hexdigest()
     reply, reasoning = {"role": "assistant", "content": ""}, ""
-    async for event in events(provider, "/chat/completions", body):
+    details, opaque, field = [], "", ""
+    async for event in chat_events(provider, messages, body, route):
         if error := event.get("error"):
             kind = Unavailable if isinstance(error, dict) and passing(error.get("code")) else RuntimeError
             raise kind(f"{provider.name}: {error}")
@@ -177,7 +283,16 @@ async def chat_completions(provider: Provider, model: str, messages: list[dict],
         for choice in event.get("choices", []):
             delta = choice.get("delta") or {}
             text = delta.get("content") or ""
-            reasoning += next((piece for piece in map(delta.get, ("reasoning_content", "reasoning")) if isinstance(piece, str)), "")
+            for name in TEXT_FIELDS:
+                if isinstance(delta.get(name), str) and delta[name]:
+                    field = field or name
+                    reasoning += delta[name]
+                    break
+            for piece in delta.get("reasoning_details") or []:
+                if isinstance(piece, dict) and piece:
+                    append_detail(details, piece)
+            if isinstance(delta.get("reasoning_opaque"), str):
+                opaque += delta["reasoning_opaque"]
             if text := text if reply["content"] else text.lstrip():  # a reply does not start with white space
                 reply["content"] += text
                 on_text(text)
@@ -191,7 +306,16 @@ async def chat_completions(provider: Provider, model: str, messages: list[dict],
                 call["id"] = piece.get("id") or call["id"] or f"call_{len(calls)}"
                 call["function"]["name"] += function.get("name") or ""
                 call["function"]["arguments"] += function.get("arguments") or ""
-    return thought(reply, reasoning)
+    if details or opaque or field:
+        kept = (field, None)  # reuse the untrimmed text kept for the transcript
+        if details:
+            kept = ("reasoning_details", details)
+        elif opaque:
+            kept = ("reasoning_opaque", opaque)
+        reply["_extras"] = {"llm.route": route, "llm.replay": kept}
+        if reasoning:
+            reply["_extras"]["llm.reasoning"] = reasoning
+    return reply
 
 
 @extensible
@@ -241,7 +365,7 @@ async def complete(messages: list[dict], on_text=stream, tools: list[dict] | Non
         try:
             return await send(provider, model, messages, on_text, tools)
         except RuntimeError as e:
-            if not tools or "tool" not in str(e).lower():
+            if not tools or "tool" not in str(e).lower() or "cache_control" in str(e):
                 raise
             without_tools.add((provider.name, model))
     return tooltext.read(await send(provider, model, tooltext.write(messages, tools), tooltext.visible(on_text, calling), None))

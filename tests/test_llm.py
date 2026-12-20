@@ -203,16 +203,111 @@ class LlmTest(unittest.TestCase):
         self.assertEqual(self.llm.providers()["far"].key, "$K")
         self.assertEqual(self.llm.providers()["openrouter"].key, "$OPENROUTER_API_KEY")  # a bundled preset
 
-    def test_opencode_headers_follow_the_session_on_resume(self):
+    def test_cache_breakpoints_match_models_and_mark_only_the_request(self):
+        llm = self.llm
+        providers = llm.providers()
+        for name, model in (("openrouter", "anthropic/claude"), ("openrouter", "~anthropic/alias"), ("a0", "claude-x"), ("venice", "claude-x")):
+            self.assertTrue(llm.cache_breakpoints(providers[name], model))
+            self.assertFalse(llm.cache_breakpoints(providers[name], "other/claude-x"))
+        config.save({"provider": "mine", "model": "v1-fast", "providers": {"mine": {"url": "u", "cache_breakpoints": ["*-fast"]}}})
+        messages = [{"role": "system", "content": "s"}, {"role": "user", "content": "hi"},
+                    {"role": "tool", "content": [{"type": "text", "text": "result"}, {"type": "image_url"}]}]
+        tools = [{"type": "function"}, {"type": "function"}]
+        with mock.patch.object(llm, "fetch", return_value=io.BytesIO()) as fetch:
+            asyncio.run(llm.chat_completions(*llm.current(), messages, None, tools))
+        body = fetch.call_args.args[2]
+        system, user, result = body["messages"]
+        self.assertEqual(user, messages[1])
+        for marked in (body["tools"][-1], system["content"][0], result["content"][0]):
+            self.assertEqual(marked["cache_control"], {"type": "ephemeral"})
+        self.assertEqual(json.dumps(body).count("cache_control"), 3)
+        self.assertNotIn("cache_control", json.dumps([messages, tools]))
+
+    def test_rejected_cache_markers_do_not_disable_tools_or_replay(self):
+        llm = self.llm
+        config.save({"provider": "openrouter", "model": "anthropic/claude"})
+        messages = [{"role": "user", "content": "go"}]
+        tools = [{"type": "function", "function": {"name": "test"}}]
+        event = b'data: {"choices":[{"delta":{"reasoning":"why","content":"yes"}}]}\n'
+        rejected = RuntimeError("openrouter answered 400: Unknown field tools.0.cache_control")
+        responses = [io.BytesIO(event), rejected, io.BytesIO(event), io.BytesIO(event)]
+        with mock.patch.object(llm, "fetch", side_effect=responses) as fetch:
+            messages.append(asyncio.run(llm.complete(messages, mock.Mock())))
+            messages.append({"role": "user", "content": "again"})
+            for _ in range(2):
+                asyncio.run(llm.complete(messages, mock.Mock(), tools))
+        first, retry, later = [call.args[2] for call in fetch.call_args_list[1:]]
+        self.assertIn("cache_control", first["tools"][0])
+        self.assertEqual(retry, later)
+        self.assertNotIn("cache_control", json.dumps(retry))
+        self.assertEqual(retry["tools"], tools)
+        self.assertEqual(retry["messages"][1]["reasoning"], "why")
+
+    def test_chat_replays_the_original_reasoning_only_to_its_source(self):
+        llm = self.llm
+        provider = llm.Provider("local", "u", "")
+        sent = []
+        details = [{"type": "reasoning.text", "index": 0, "text": "ab", "signature": "sig"},
+                   {"type": "reasoning.encrypted", "index": 1, "data": "xyz"}]
+
+        async def events(provider, path, body):
+            sent.append(body["messages"])
+            for delta in deltas:
+                yield {"choices": [{"delta": delta}]}
+
+        self.enterContext(mock.patch.object(llm, "events", events))
+        history = []
+
+        def ask(model="m"):
+            return asyncio.run(llm.chat_completions(provider, model, history, None, None))
+
+        deltas = [{"reasoning": "ab", "reasoning_details": [{"type": "reasoning.text", "index": 0, "text": "a"}]},
+                  {"reasoning_details": [{"type": "reasoning.text", "index": 0, "text": "b"}, details[1]]},
+                  {"reasoning_details": [{"type": "reasoning.text", "index": 0, "signature": "sig"}]}]
+        history.append(ask())
+        self.assertEqual(history[0]["_extras"]["llm.reasoning"], "ab")
+        for field in ("reasoning_content", "reasoning", "reasoning_text", "reasoning_opaque"):
+            deltas = [{field: " a"}, {field: "b "}]
+            history.append(ask())
+        history = json.loads(json.dumps(history))  # resume
+        ask()
+        self.assertEqual(sent[-1][0], {"role": "assistant", "content": "", "reasoning_details": details})
+        for message, key in zip(sent[-1][1:], (*llm.TEXT_FIELDS, "reasoning_opaque"), strict=True):
+            self.assertEqual(message[key], " ab ")
+        ask("other")
+        self.assertEqual(sent[-1], llm.plain(history))
+        provider.url = "another endpoint"
+        ask()
+        self.assertEqual(sent[-1], llm.plain(history))
+
+    def test_only_explicit_replay_rejection_retries_and_is_remembered(self):
+        llm = self.llm
+        config.save({"provider": "deepseek", "model": "m"})
+        event = b'data: {"choices":[{"delta":{"reasoning_content":"why","content":"yes"}}]}\n'
+        bad = RuntimeError("deepseek answered 400: reasoning_content is required")
+        rejected = RuntimeError("deepseek answered 422: unknown field reasoning_content")
+        responses = [io.BytesIO(event), bad, rejected, io.BytesIO(event), io.BytesIO(event)]
+        with mock.patch.object(llm, "fetch", side_effect=responses) as fetch:
+            history = [asyncio.run(llm.complete([], mock.Mock()))]
+            with self.assertRaisesRegex(RuntimeError, "required"):
+                asyncio.run(llm.complete(history, mock.Mock()))
+            asyncio.run(llm.complete(history, mock.Mock()))
+            asyncio.run(llm.complete(history, mock.Mock()))
+        self.assertEqual(fetch.call_count, 5)
+        for call in fetch.call_args_list[-2:]:
+            self.assertEqual(call.args[2]["messages"], llm.plain(history))
+
+    def test_provider_headers_follow_the_session_on_resume(self):
         from extensions import chat, session
 
         providers = self.llm.providers()
         send = self.enterContext(mock.patch("urllib.request.urlopen"))
 
         def check(id):
-            for name in ("opencode", "opencode-go"):
+            for name in ("opencode", "opencode-go", "openrouter"):
+                header = "X-session-id" if name == "openrouter" else "X-opencode-session"
                 self.llm.fetch(providers[name], "/chat/completions", {"model": "test"})
-                self.assertEqual(send.call_args.args[0].get_header("X-opencode-session"), id)
+                self.assertEqual(send.call_args.args[0].get_header(header), id)
 
         async def switch():
             os.environ["A0LITE_SESSION"] = "parent"

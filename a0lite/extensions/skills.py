@@ -41,6 +41,9 @@ def discover() -> dict[str, Skill]:
     found = {}
     for file in (file for folder in folders for file in sorted(folder.glob("*/SKILL.md"))):
         meta = frontmatter(file.read_text(encoding="utf-8"))
+        if meta.get("disable-model-invocation", "").lower() == "true":
+            found.pop(file.parent.name, None)  # a closer hidden skill also hides the farther copy
+            continue
         title, description = meta.get("name") or file.parent.name, meta.get("description", "")[:DESCRIPTION]
         found[file.parent.name] = Skill(file, title, description)
     return found

@@ -71,6 +71,8 @@ class SkillsTest(unittest.TestCase):
         self.assertEqual(skills.discover()["shared"].path, near)
         native = self.write("work/project/.a0lite/skills/shared/SKILL.md")
         self.assertEqual(skills.discover()["shared"].path, native)
+        native.write_text("---\ndisable-model-invocation: true\n---")
+        self.assertNotIn("shared", skills.discover())  # no farther copy leaks through
 
     def test_agents_files_of_cwd_parents_and_config_roots(self):
         import extensions.context as context

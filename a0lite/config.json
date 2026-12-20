@@ -1,8 +1,8 @@
 {
   "providers": {
-    "a0": {"title": "Agent Zero", "description": "Agent Zero API on Venice.ai", "url": "https://llm.agent-zero.ai/v1", "body": {"venice_parameters": {"include_venice_system_prompt": false}}},
-    "openrouter": {"title": "OpenRouter", "description": "One API for hundreds of models of many providers", "url": "https://openrouter.ai/api/v1", "reasoning": {"field": "reasoning/effort"}, "headers": {"HTTP-Referer": "https://agent-zero.ai/", "X-Title": "Agent Zero", "X-OpenRouter-Categories": "personal-agent,cloud-agent"}},
-    "venice": {"title": "Venice", "description": "Private, uncensored models", "url": "https://api.venice.ai/api/v1", "body": {"venice_parameters": {"include_venice_system_prompt": false}}},
+    "a0": {"title": "Agent Zero", "description": "Agent Zero API on Venice.ai", "url": "https://llm.agent-zero.ai/v1", "cache_breakpoints": ["claude-*"], "body": {"venice_parameters": {"include_venice_system_prompt": false}}},
+    "openrouter": {"title": "OpenRouter", "description": "One API for hundreds of models of many providers", "url": "https://openrouter.ai/api/v1", "reasoning": {"field": "reasoning/effort"}, "cache_breakpoints": ["anthropic/*", "~anthropic/*"], "headers": {"X-Session-Id": "$A0LITE_SESSION", "HTTP-Referer": "https://agent-zero.ai/", "X-Title": "Agent Zero", "X-OpenRouter-Categories": "personal-agent,cloud-agent"}},
+    "venice": {"title": "Venice", "description": "Private, uncensored models", "url": "https://api.venice.ai/api/v1", "cache_breakpoints": ["claude-*"], "body": {"venice_parameters": {"include_venice_system_prompt": false}}},
     "openai": {"title": "OpenAI API", "description": "OpenAI pay-as-you-go API", "url": "https://api.openai.com/v1"},
     "groq": {"title": "Groq", "description": "Fast inference of open models", "url": "https://api.groq.com/openai/v1"},
     "deepseek": {"title": "DeepSeek", "description": "DeepSeek models, pay-as-you-go API", "url": "https://api.deepseek.com/v1"},
