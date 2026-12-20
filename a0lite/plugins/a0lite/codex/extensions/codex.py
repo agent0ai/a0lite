@@ -32,6 +32,7 @@ VERSION = "1.0.0"  # the client version the list of models is asked for
 VALID = 15 * 60  # seconds a code to sign in with can be used
 ACCESS, REFRESH = "CODEX_ACCESS_TOKEN", "CODEX_REFRESH_TOKEN"
 SIGN_IN = "Not signed in to ChatGPT. Run /provider and choose it again."
+BUSY = {"server_error", "server_is_overloaded", "service_unavailable_error"}  # errors in the stream another try gets past
 
 def post(url: str, values: dict, form: bool = False) -> dict:
     """The JSON answer to values posted as JSON or as a form; blocks."""
@@ -169,8 +170,9 @@ async def responses(provider: llm.Provider, model: str, messages: list[dict], on
     reply, reasoning = {"role": "assistant", "content": ""}, []
     async for event in llm.events(provider, "/responses", body):
         kind, item, response = event.get("type"), event.get("item") or {}, event.get("response") or {}
-        if error := event if kind == "error" else response.get("error"):
-            raise RuntimeError(f"{provider.name}: {error.get('message') or error}")
+        if error := (event.get("error") or event) if kind == "error" else response.get("error"):
+            busy = BUSY & {error.get("type"), error.get("code")}
+            raise (llm.Unavailable if busy else RuntimeError)(f"{provider.name}: {error.get('message') or error}")
         text = event["delta"] if kind == "response.output_text.delta" else ""
         if text := text if reply["content"] else text.lstrip():  # a reply does not start with white space
             reply["content"] += text

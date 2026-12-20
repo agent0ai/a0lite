@@ -80,6 +80,7 @@ class Codex(BaseHTTPRequestHandler):
 
     fresh = token(time.time() + 3600)
     asked: list[dict] = []
+    failing: list[dict] = []  # errors it still streams instead of a reply, one per request
 
     def do_GET(self):
         self.answer({"models": [{"slug": "b"}, {"slug": "a"}]})
@@ -90,6 +91,8 @@ class Codex(BaseHTTPRequestHandler):
             return self.answer({"access_token": Codex.fresh, "refresh_token": dict(parse_qsl(text))["refresh_token"] + "+"})
         if (self.headers["Authorization"], self.headers["chatgpt-account-id"]) != (f"Bearer {Codex.fresh}", "acct"):
             return self.answer({}, 401)
+        if Codex.failing:
+            return self.answer(f"data: {json.dumps({'type': 'error', 'error': Codex.failing.pop(0)})}\n\n")
         Codex.asked.append(json.loads(text))
         call = {"type": "function_call", "call_id": "c1", "name": "terminal", "arguments": "{}"}
         events = [{"item": {"type": "reasoning", "id": "r1", "encrypted_content": "x", "summary": [{"type": "summary_text", "text": "hm"}]}}, {"item": call}]
@@ -361,7 +364,13 @@ for i in range(5):
         self.assertEqual(asyncio.run(self.llm.models(provider)), ["a", "b"])
         self.assertEqual((self.config.env()[codex.ACCESS], self.config.env()[codex.REFRESH]), (Codex.fresh, "old+"))
         messages = [{"role": "system", "content": "be brief"}, {"role": "user", "content": "hi"}]
-        messages.append(asyncio.run(self.llm.complete(messages, tools=tools)))
+        Codex.failing = [{"type": "invalid_request_error", "message": "bad input"}]  # raised at once, by its message
+        with self.assertRaisesRegex(RuntimeError, "^sub: bad input$"):
+            asyncio.run(self.llm.complete(messages, tools=tools))
+        busy = {"type": "service_unavailable_error", "code": "server_is_overloaded", "message": "overloaded"}
+        Codex.failing = [busy, {"type": "server_error", "message": "try again"}]  # the backend was busy: tried again
+        with mock.patch.object(self.llm, "WAITS", ((0, 0.01),)):
+            messages.append(asyncio.run(self.llm.complete(messages, tools=tools)))
         call = {"id": "c1", "type": "function", "function": {"name": "terminal", "arguments": "{}"}}
         thought = {"codex.reasoning": [{"type": "reasoning", "id": "r1", "encrypted_content": "x", "summary": [{"type": "summary_text", "text": "hm"}]}], "llm.reasoning": "hm"}  # kept with the reply, so with the chat: the summary to read too
         self.assertEqual(messages[-1], {"role": "assistant", "content": "", "tool_calls": [call], "_extras": thought})
