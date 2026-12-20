@@ -211,6 +211,7 @@ def put(lines: list[str], kind: str, mark: str = "") -> None:
     apart = tail not in ("blank", "reply") and (kind, tail) != ("step", "step")
     tail = kind
     box.live[:] = rows()  # as it is under the new rows: the output draws it
+    tail = "blank"  # spacing for this write is already handled here
     ui.write("\n" * apart + "\n".join(lines + [""] * (kind == "blank")), mark=mark * bool(lines))
     tail = kind
 
@@ -234,7 +235,11 @@ def flow() -> None:
 def wrote(call: Call) -> None:
     global tail
     if call.result is UNSET:  # it reaches the screen
-        tail = "blank" if not "".join(call.args[:1]).strip("\n") or call.args[0].endswith("\n") else "other"
+        text = call.args[0] if call.args else call.kwargs.get("text", "")
+        if tail == "step" and text and not text.startswith("\n"):
+            call.args = ("\n" + text, *call.args[1:])
+            call.kwargs.pop("text", None)
+        tail = "blank" if not text or text.endswith("\n") else "other"
 
 
 @after("extensions.input.echo")

@@ -390,6 +390,16 @@ class ToolsTest(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0.2)
             self.assertTrue((self.home / "hung").exists())  # what ran in a session that ended was told to hang up
 
+    async def test_output_between_steps_is_set_apart_once(self):
+        from extensions import progress
+
+        progress.put(["one"], "step")
+        progress.put(["two"], "step")
+        ui.write("notice")
+        progress.put(["three"], "step")
+        ui.write("\nalready padded")
+        self.assertEqual([text for text, in self.written], ["one", "two", "\nnotice", "\nthree", "\nalready padded"])
+
     async def test_messages_entered_during_an_answer_wait_or_queue_and_move_by_key(self):
         import extensions.input as box
         import extensions.steer as steer
@@ -484,7 +494,7 @@ class ToolsTest(unittest.IsolatedAsyncioTestCase):
         self.tools.group(1)
         await call("preview", "a\n\tb\nc\nd\ne\nf\n"), await call("default")
         progress.end()
-        written = "\n".join(text for text, *_ in self.written if not text.startswith("Verbosity")).replace(ui.CUT, "✂")
+        written = "\n".join(text for text, *_ in self.written if not text.lstrip("\n").startswith("Verbosity")).replace(ui.CUT, "✂")
         self.assertRegex(written, r"^\n⬢ ⬢1m15s ⬢1m15s─⬢─⬢\n⬢ ls✂\n└a✂\n {9}b✂\n c✂\n d✂\n…e✂\n\n⬢ ls✂\n\n✔ Done ")
         with self.assertRaisesRegex(ValueError, "No verbosity loud"):
             await progress.verbosity("loud")
