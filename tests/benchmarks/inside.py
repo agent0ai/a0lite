@@ -59,6 +59,7 @@ if j["arm"] == "validate":
         must(c["guard"])
     print(json.dumps({"ok": True}))
     sys.exit(0)
+long_task = c["size"] == "long"
 model = j["model"]
 codex = model.startswith("gpt")
 neon = model == "gemini-4-neon"
@@ -70,7 +71,7 @@ usage = []
 error = ""
 os.umask(0o077)
 if j["arm"] == "a0":
-    version = "0.14.0" if codex else "0.17.0" if neon else "0.16.0"
+    version = "0.17.0" if neon or long_task else "0.14.0" if codex else "0.16.0"
     h = P("/lab/home/config/.a0lite")
     settings = {"provider": provider, "model": model, "update": "off", "plugins": {"a0lite/update": False}}
     if codex:
@@ -111,7 +112,7 @@ else:
     prompt = ""
 start = time.monotonic()
 try:
-    proc = run(*args, input=prompt, timeout=180)
+    proc = run(*args, input=prompt, timeout=600 if long_task else 180)
 except subprocess.TimeoutExpired as e:
     error = "timeout"
     proc = subprocess.CompletedProcess(

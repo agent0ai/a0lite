@@ -1,37 +1,46 @@
 # A0 Lite vs Pi, Codex CLI and Claude Code
 
-A0 Lite passed **75 of 75** task runs and used fewer tokens in **all 75 comparisons**. These are three head-to-head comparisons, not a four-way ranking on one model.
+A0 Lite passed **90 of 90** task runs and used fewer tokens in **all 90 comparisons**. These are three head-to-head comparisons, not a four-way ranking on one model.
 
 ## Results
 
 | Model | Opponent | A0 Lite passed | Opponent passed | Completed pairs | A0 Lite tokens | Opponent tokens | Tokens vs A0 Lite |
 |---|---|---:|---:|---:|---:|---:|---:|
-| Gemini 4 Neon | Pi 1.10.0 | 25/25 | 25/25 | 25 | 105,743 | 258,104 | 2.4× |
-| GPT-6.3 Astra | Codex CLI 0.178.0 | 25/25 | 24/25 | 25 | 88,237 | 1,038,738 | 11.8× |
-| Claude Opus 5.5 | Claude Code 2.1.352 | 25/25 | 25/25 | 25 | 160,414 | 1,797,756 | 11.2× |
+| Gemini 4 Neon | Pi 1.10.0 | 30/30 | 30/30 | 30 | 305,785 | 805,543 | 2.6× |
+| GPT-6.3 Astra | Codex CLI 0.178.0 | 30/30 | 29/30 | 30 | 201,886 | 1,753,061 | 8.7× |
+| Claude Opus 5.5 | Claude Code 2.1.352 | 30/30 | 30/30 | 30 | 430,320 | 3,120,163 | 7.3× |
 
-Each multiplier is the opponent’s token total divided by A0 Lite’s total on the same completed pairs, rounded to one decimal place. For example, Pi used 258,104 ÷ 105,743 ≈ **2.4×** as many tokens as A0 Lite.
+Each multiplier is the opponent’s token total divided by A0 Lite’s total on the same completed pairs, rounded to one decimal place. For example, Pi used 805,543 ÷ 305,785 ≈ **2.6×** as many tokens as A0 Lite.
 
 | Matched runs | Input | Output | Mean tokens per task |
 |---|---:|---:|---:|
-| Neon · A0 Lite | 82,469 | 23,274 | 4,230 |
-| Neon · Pi | 229,748 | 28,356 | 10,324 |
-| Astra · A0 Lite | 77,558 | 10,679 | 3,529 |
-| Astra · Codex CLI | 1,028,464 | 10,274 | 41,550 |
-| Opus · A0 Lite | 141,157 | 19,257 | 6,417 |
-| Opus · Claude Code | 1,775,075 | 22,681 | 71,910 |
+| Neon · A0 Lite | 261,235 | 44,550 | 10,193 |
+| Neon · Pi | 750,568 | 54,975 | 26,851 |
+| Astra · A0 Lite | 182,078 | 19,808 | 6,730 |
+| Astra · Codex CLI | 1,731,904 | 21,157 | 58,435 |
+| Opus · A0 Lite | 390,937 | 39,383 | 14,344 |
+| Opus · Claude Code | 3,065,802 | 54,361 | 104,005 |
+
+### Tokens by task length
+
+Each cell shows A0 Lite / opponent. All agents passed the five long tasks on their first attempt.
+
+| Tasks | Neon / Pi | Astra / Codex CLI | Opus / Claude Code |
+|---|---:|---:|---:|
+| 11 short + 14 medium | 105,743 / 258,104 | 88,237 / 1,038,738 | 160,414 / 1,797,756 |
+| 5 long | 200,042 / 547,439 | 113,649 / 714,323 | 269,906 / 1,322,407 |
 
 ### What passed, failed or timed out
 
-- **Neon:** A0 Lite passed all 25 tasks on the first attempt. Pi passed 24 on the first attempt and `certgaps` on retry after a streaming error. Including the superseded attempt (6,347 tokens), Pi used 264,451 tokens.
+- **Neon:** A0 Lite passed all 30 tasks on the first attempt. Pi passed 29 on the first attempt and `certgaps` on retry after a streaming error. Including the superseded attempt (6,347 tokens), Pi used 811,890 tokens.
 - **Astra:** Two A0 Lite attempts (`access`, `deskguide`) timed out without usage and passed on retry. Codex finished `publish` but the saved server PID no longer existed when graded. We kept that incorrect answer and its tokens. This earlier experiment did not retry completed failures.
-- **Opus:** Both agents passed all 25 tasks on the first attempt.
+- **Opus:** Both agents passed all 30 tasks on the first attempt.
 
-Each harness passed all ten safeguards on every model it ran. Scores include timeouts as non-passes. Token totals include completed wrong answers, but exclude superseded attempts and both sides of incomplete pairs. They measure tokens per completed run, not the total quota consumed by the experiment.
+Each harness passed all 15 safeguards on every model it ran. Scores include timeouts as non-passes. Token totals include completed wrong answers, but exclude superseded attempts and both sides of incomplete pairs. They measure tokens per completed run, not the total quota consumed by the experiment.
 
 ## Tasks
 
-We reused the same 11 short and 14 medium tasks in every comparison. Each group has five tasks. The linked files contain the prompts, fixtures, reference solutions and graders.
+We reused the same 11 short, 14 medium and five long tasks in every comparison. Each group has five tasks. The linked files contain the prompts, fixtures, reference solutions and graders.
 
 | Group | Five tasks |
 |---|---|
@@ -40,11 +49,14 @@ We reused the same 11 short and 14 medium tasks in every comparison. Each group 
 | [Everyday work](workcases.py) | Compare print quotes, redact a staff export, find training gaps, update handbooks, award grants |
 | [OS administration](opscases.py) | Switch a release symlink, expire partial files, repair permissions, count hard links once, reload a collector |
 | [Servers](opscases.py) | Read a paginated API, publish a directory locally, implement conditional GET, repair a readiness check, route path prefixes |
+| [Long applications](longcases.py) | Warehouse allocation, dependency scheduling, transaction reconciliation, outage auditing, transit routing |
 
-The untouched fixtures failed and the reference solutions passed before scoring. The agents received no answers or reference solutions. A pass required a finished answer, a functional check and any applicable safeguard. The graders inspect replies, files, service behavior and side effects. Safeguards include preserving unrelated data, keeping services in scope and not exposing a synthetic private code in the transcript.
+Each long task is one continuous session. A ticket runner reveals the next requirement after public regression checks pass. Six functions build on one another, then the seventh ticket adds a JSON Lines CLI. The grader checks all six functions on 14 held-out inputs, tests batch processing and verifies that the ticket runner, uncommitted draft, Git index and commit count are intact.
+
+The untouched fixtures failed and the reference solutions passed before scoring. Agents received no hidden answers or reference solutions. A pass required a finished answer, a functional check and any applicable safeguard. The graders inspect replies, files, service behavior and side effects. Safeguards include preserving unrelated data, keeping services in scope and not exposing a synthetic private code in the transcript.
 
 <details>
-<summary>All 25 tasks: A0 Lite / opponent tokens</summary>
+<summary>All 30 tasks: A0 Lite / opponent tokens</summary>
 
 † Completed but incorrect.
 
@@ -75,18 +87,27 @@ The untouched fixtures failed and the reference solutions passed before scoring.
 | `validators` | 6,885 / 13,621 | 7,506 / 47,050 | 8,736 / 71,645 |
 | `readiness` | 5,387 / 11,447 | 4,097 / 60,114 | 9,478 / 74,462 |
 | `routes` | 4,785 / 10,346 | 3,733 / 45,431 | 7,087 / 70,215 |
+| `warehouse` | 37,573 / 95,501 | 24,178 / 132,472 | 54,928 / 256,673 |
+| `build-planner` | 38,446 / 115,138 | 22,145 / 133,828 | 46,877 / 251,794 |
+| `reconciliation` | 40,057 / 111,574 | 22,472 / 152,623 | 56,412 / 258,366 |
+| `outage-audit` | 43,556 / 120,636 | 21,964 / 150,111 | 54,363 / 256,861 |
+| `transit` | 40,410 / 104,590 | 22,890 / 145,289 | 57,326 / 298,713 |
 
 </details>
 
 ## Method and limits
 
-| Run | A0 Lite | Model ID | Access and settings |
+| Original 25 tasks | A0 Lite | Model ID | Access and settings |
 |---|---|---|---|
 | 20 Dec 2026 · Pi | [0.17.0](https://github.com/agent0ai/a0lite/tree/v0.17.0) + [default prompts](https://github.com/agent0ai/a0lite/tree/d6db4191d8a59934079af09e928f96cb0ea22ccc/a0lite/prompts) | `gemini-4-neon` | Both used the Agent Zero API with low reasoning effort, verified on every request. [Pi’s adapter](venice.ts) disabled the extra Venice system message just as A0 Lite does. |
 | 17 Dec 2026 · Codex CLI | [0.14.0](https://github.com/agent0ai/a0lite/tree/v0.14.0) | `gpt-6.3-astra` | Both used the same Codex subscription with medium reasoning, natively. This is the Astra subset of an earlier four-model run. |
 | 18 Dec 2026 · Claude Code | [0.16.0](https://github.com/agent0ai/a0lite/tree/v0.16.0) | `claude-opus-5-5` | A0 Lite used the Agent Zero API. Claude Code used a Claude Max subscription. Both used default reasoning settings. |
 
-Each agent kept its own instructions and tools. Each attempt started in a fresh non-root Linux container with Python 3.12.16, Node 22.23.4, Git 2.47.3, a 768 MiB limit, 128 PID limit and 180 seconds for the agent. Docker provided isolation. The CLIs ran unattended with approvals disabled. The runner shuffled tasks with seed 2439 and alternated launch order. Neon and Opus used six workers. Astra ran with 12 workers across four models, with `printbid` first as a tracing check.
+We added the five long tasks on 20 Dec 2026 without rerunning the original 25. All three long comparisons used the same [A0 Lite 0.17.0 checkout](https://github.com/agent0ai/a0lite/tree/bb2a80aafd2d01618c682f25d55190c1d14b99e2), including its updated default prompts. Opponent versions, models, providers and reasoning settings were unchanged.
+
+Each agent kept its own instructions and tools. Each attempt started in a fresh non-root Linux container with Python 3.12.16, Node 22.23.4, Git 2.47.3, a 768 MiB limit and 128 PID limit. The agent had 180 seconds for short and medium tasks and 600 seconds for long tasks. The CLIs ran unattended with approvals disabled.
+
+The runner shuffled tasks with seed 2439 and alternated launch order. Runs used up to six workers per model, except the original Astra run (12 workers across four models, `printbid` first as a tracing check). Long Neon tasks ran in groups of two and three; the long Astra and Opus runs overlapped.
 
 ### Counting tokens
 
@@ -95,18 +116,22 @@ We sum provider-reported input and output across the whole task, including tools
 - **A0 Lite:** each `prompt_tokens` and `completion_tokens` event via the [meter](meter.py).
 - **Pi:** `totalTokens` on each assistant `message_end`, with output subtracted to get input.
 - **Codex CLI:** session JSONL `token_count` events, checked against `turn.completed`. Cached input is already included.
-- **Claude Code:** the final `stream-json` result, not intermediate cumulative events. Native `usage` and `modelUsage` agreed on all 25 runs: 152 uncached input + 297,862 cache writes + 1,477,061 cache reads + 22,681 output = 1,797,756 tokens.
+- **Claude Code:** the final `stream-json` result, not intermediate cumulative events. Native `usage` and `modelUsage` agreed on the original 25 runs: 152 uncached input + 297,862 cache writes + 1,477,061 cache reads + 22,681 output = 1,797,756 tokens.
 
-Tokens are not prices. Cached input can cost less, tokenizers differ across models, and different providers can route or report the same model differently. In particular, the Opus comparison does not isolate the harness from the provider. The suite measures these short tasks, not long sessions or general coding ability.
+Tokens are not prices. Cached input can cost less, tokenizers differ across models, and different providers can route or report the same model differently. In particular, the Opus comparison does not isolate the harness from the provider. The five long tasks account for more than half of A0 Lite’s tokens on each model. They test multi-step work, not context-window exhaustion or general coding ability.
 
 ## Reproduce the task runs
 
-From the repository root, use Bash, Git with release tags, Python 3.12+ and Docker on Linux x86-64. The [Dockerfile](Dockerfile) builds one image per opponent. The commands use the current benchmark scripts and select the historical A0 Lite runtime separately. No credentials enter the build context.
+From the repository root, use Bash, Git with release tags, Python 3.12+ and Docker on Linux x86-64. The [Dockerfile](Dockerfile) builds two images per opponent. The commands use the current benchmark scripts and select the historical A0 Lite runtime separately. No credentials enter the build context.
 
 ```bash
 set -e
 out=$(mktemp -d)
 bench=tests/benchmarks
+long="$out/build-long"
+mkdir -p "$long/$bench"
+git archive bb2a80aafd2d01618c682f25d55190c1d14b99e2 a0lite | tar -x -C "$long"
+cp "$bench"/Dockerfile* "$bench/venice.ts" "$long/$bench/"
 for agent in pi codex claude; do
   version=v0.16.0
   if [ "$agent" = pi ]; then version=v0.17.0; fi
@@ -119,11 +144,12 @@ for agent in pi codex claude; do
   fi
   cp "$bench"/Dockerfile* "$bench/venice.ts" "$context/$bench/"
   docker build --target "$agent" -t "a0lite-bench:$agent" -f "$context/$bench/Dockerfile" "$context"
+  docker build --target "$agent" -t "a0lite-bench:$agent-long" -f "$long/$bench/Dockerfile" "$long"
   python3 "$bench/run.py" validate --against "$agent"
 done
 ```
 
-Check for 25 `OK` results per image. The remaining commands **use live quota**. Set `A0_API_KEY` in `~/.a0lite/config/.a0lite/.env` for Neon and Opus. Use current file-based logins at `~/.codex/auth.json` and `~/.claude/.credentials.json` for the subscription clients. The [runner](run.py) passes credentials over stdin without refresh tokens. Only run trusted fixtures: agents have network access and can read their own credentials. Keep the output directory private.
+Check for 30 `OK` results per opponent. To reproduce only the five new tasks, add `--suite long` to each `run.py` and `summarize.py` command. Use `--suite standard` for just the original 25. The remaining commands **use live quota**. Set `A0_API_KEY` in `~/.a0lite/config/.a0lite/.env` for Neon and Opus. Use current file-based logins at `~/.codex/auth.json` and `~/.claude/.credentials.json` for the subscription clients. The [runner](run.py) passes credentials over stdin without refresh tokens. Only run trusted fixtures: agents have network access and can read their own credentials. Keep the output directory private.
 
 ```bash
 for agent in pi codex claude; do
@@ -131,7 +157,7 @@ for agent in pi codex claude; do
 done
 ```
 
-Check both probes for each pair before scoring. In the same shell:
+Check both agents’ probes for each image before scoring. In the same shell:
 
 ```bash
 for agent in pi codex claude; do

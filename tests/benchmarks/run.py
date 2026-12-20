@@ -10,13 +10,15 @@ from pathlib import Path
 
 from codecases import cases as code
 from idle import settings
+from longcases import cases as long_tasks
 from opscases import cases as ops
 from workcases import cases as work
 
 HERE = Path(__file__).resolve().parent
 MODELS = {"pi": "gemini-4-neon", "codex": "gpt-6.3-astra", "claude": "claude-opus-5-5"}
-CASES = code + work + ops
-assert len({c["id"] for c in CASES}) == len(CASES) == 25
+standard = code + work + ops
+SUITES = {"standard": standard, "long": long_tasks, "all": standard + long_tasks}
+assert len({c["id"] for c in SUITES["all"]}) == 30
 
 
 def api_key():
@@ -47,6 +49,7 @@ def launch(job):
         "--pids-limit=128",
         "--memory=768m",
     ]
+    long_task = case["size"] == "long"
     payload = {"case": case, "arm": agent, "model": model}
     if agent == "validate":
         args += ["--network=none"]
@@ -67,14 +70,15 @@ def launch(job):
             payload["meter"] = (HERE / "meter.py").read_text()
     args += [
         "-i",
-        f"a0lite-bench:{against}",
+        f"a0lite-bench:{against}" + ("-long" if long_task else ""),
         "python3",
         "-c",
         "import json,sys;exec(json.loads(sys.stdin.readline()))",
     ]
     script = json.dumps((HERE / "inside.py").read_text()) + "\n" + json.dumps(payload)
+    timeout = 660 if long_task else 235
     try:
-        proc = subprocess.run(args, input=script, text=True, capture_output=True, check=False, timeout=235)
+        proc = subprocess.run(args, input=script, text=True, capture_output=True, check=False, timeout=timeout)
     except subprocess.TimeoutExpired:
         subprocess.run(["docker", "rm", "-f", name], capture_output=True, check=False)
         raise RuntimeError(f"{label} container timeout") from None
@@ -109,30 +113,31 @@ def main():
     parser.add_argument("mode", choices=["validate", "probe", "run"])
     parser.add_argument("out", type=Path, nargs="?")
     parser.add_argument("--against", choices=MODELS, required=True)
+    parser.add_argument("--suite", choices=SUITES, default="all")
     parser.add_argument("--workers", type=int, default=6)
     args = parser.parse_args()
+    tasks = SUITES[args.suite].copy()
     if args.mode == "validate":
-        jobs = [(c, args.against, "validate", None) for c in CASES]
+        jobs = [(c, args.against, "validate", None) for c in tasks]
     else:
         if not args.out:
             parser.error("supply an output directory")
         args.out.mkdir(mode=0o700, parents=True)
         if args.mode == "run":
             (args.out / "retry").mkdir()
-        tasks = (
-            CASES
-            if args.mode != "probe"
-            else [
+        else:
+            sizes = ("standard", "long") if args.suite == "all" else (args.suite,)
+            tasks = [
                 {
-                    "id": "probe",
+                    "id": f"probe-{size}",
                     "category": "probe",
+                    "size": size,
                     "files": {},
                     "task": "Reply only OK",
                     "check": 'import sys; assert sys.stdin.read().strip()=="OK"',
                 }
+                for size in sizes
             ]
-        )
-        tasks = tasks.copy()
         random.Random(2439).shuffle(tasks)
         jobs = [
             (c, args.against, agent, args.out)

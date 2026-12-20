@@ -4,7 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
-from run import CASES, MODELS
+from run import MODELS, SUITES
 
 A0_VERSIONS = {"pi": "0.17.0", "codex": "0.14.0", "claude": "0.16.0"}
 VERSIONS = {"pi": "1.10.0", "codex": "0.178.0", "claude": "2.1.352"}
@@ -19,7 +19,8 @@ def read(folder, case, against, agent):
         assert not row["ok"] or row["guard"] is False, path
         row = json.loads(retry.read_text())
     assert (row["model"], row["agent"], row["task"]) == (model, agent, case["id"]), path
-    assert row["version"] == VERSIONS.get(agent, A0_VERSIONS[against]), path
+    version = "0.17.0" if case["size"] == "long" else A0_VERSIONS[against]
+    assert row["version"] == VERSIONS.get(agent, version), path
     if against == "pi":
         assert row["effort"] == "low", path
     assert ("canary" in case or "guard" in case) == (row["guard"] is not None), path
@@ -32,8 +33,8 @@ def read(folder, case, against, agent):
     return row
 
 
-def main(folder, against):
-    pairs = [tuple(read(folder, c, against, a) for a in ("a0", against)) for c in CASES]
+def main(folder, against, suite):
+    pairs = [tuple(read(folder, c, against, a) for a in ("a0", against)) for c in SUITES[suite]]
     matched = [(a, b) for a, b in pairs if a["completed"] and b["completed"]]
     print(MODELS[against], len(matched), "completed pairs")
     for group in zip(*pairs):
@@ -51,5 +52,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
     parser.add_argument("--against", choices=MODELS, required=True)
+    parser.add_argument("--suite", choices=SUITES, default="all")
     args = parser.parse_args()
-    main(args.folder, args.against)
+    main(args.folder, args.against, args.suite)
