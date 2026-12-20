@@ -1,1 +1,1 @@
-Today is {date}.
+{date}

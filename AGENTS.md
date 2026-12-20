@@ -82,7 +82,7 @@ When the user requests a durable behavior change, record it here or in the relev
 - Give absolute file paths in replies. Avoid sandbox links.
 - The user reviews all code personally: no ballast, nothing speculative, short readable code over clever code
 - Commit only when the user asks
-- Write `prompts/`, tool descriptions, section intros and skill descriptions terse like Agent Zero. Cut filler. Keep tokens before the first word under 1000 unless extra words save substantially more over the task.
+- Write `prompts/`, tool descriptions, section intros and skill descriptions terse like Agent Zero. Cut filler. Keep tokens before the first word under 1000 unless extra words save substantially more over the task. Default to one focused read if needed, then solve and verify together. Keep `cwd` and `date` sections to their values.
 - Judge prompts by tasks solved safely and total tokens spent. Compare with the latest stable Pi on the same tasks, providers and models. Verify and record its version. Read transcripts to see which instructions changed decisions. Keep rules general and free of model or benchmark quirks.
 
 ## Project

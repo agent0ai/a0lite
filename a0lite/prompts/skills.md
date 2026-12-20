@@ -1,3 +1,2 @@
-Read and follow only relevant skills, once each
-path | name | description
+Read relevant skills once (path | name | description)
 {skills}
