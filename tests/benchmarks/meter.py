@@ -12,10 +12,9 @@ def counted(call):
     u = call.args[0]
     p, m = llm.current()
     record = [u["prompt_tokens"], u["completion_tokens"]]
+    effort = p.body.get("reasoning_effort", p.body.get("reasoning", {}).get("effort"))
     with Path("/lab/count").open("a") as f:
-        print(
-            json.dumps([record, p.name, m, p.body.get("reasoning", {}).get("effort"), core.VERSION]), file=f
-        )
+        print(json.dumps([record, p.name, m, effort, core.VERSION]), file=f)
 
 
 @after("extensions.agent.turn", order=9)

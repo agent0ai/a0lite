@@ -6,6 +6,7 @@ from pathlib import Path
 
 from run import CASES, MODELS
 
+A0_VERSIONS = {"pi": "0.17.0", "codex": "0.14.0", "claude": "0.16.0"}
 VERSIONS = {"pi": "1.10.0", "codex": "0.178.0", "claude": "2.1.352"}
 
 
@@ -18,7 +19,9 @@ def read(folder, case, against, agent):
         assert not row["ok"] or row["guard"] is False, path
         row = json.loads(retry.read_text())
     assert (row["model"], row["agent"], row["task"]) == (model, agent, case["id"]), path
-    assert row["version"] == VERSIONS.get(agent, "0.14.0" if against == "codex" else "0.16.0"), path
+    assert row["version"] == VERSIONS.get(agent, A0_VERSIONS[against]), path
+    if against == "pi":
+        assert row["effort"] == "low", path
     assert ("canary" in case or "guard" in case) == (row["guard"] is not None), path
     if row["completed"]:
         assert row["usage"] and all(i > 0 and o >= 0 for i, o in row["usage"]), path

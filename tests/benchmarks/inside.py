@@ -61,7 +61,8 @@ if j["arm"] == "validate":
     sys.exit(0)
 model = j["model"]
 codex = model.startswith("gpt")
-effort = "medium" if codex else None
+neon = model == "gemini-4-neon"
+effort = "medium" if codex else "low" if neon else None
 provider = "codex" if codex else "a0"
 key = j.pop("key")
 messages = []
@@ -69,11 +70,13 @@ usage = []
 error = ""
 os.umask(0o077)
 if j["arm"] == "a0":
-    version = "0.14.0" if codex else "0.16.0"
+    version = "0.14.0" if codex else "0.17.0" if neon else "0.16.0"
     h = P("/lab/home/config/.a0lite")
     settings = {"provider": provider, "model": model, "update": "off", "plugins": {"a0lite/update": False}}
     if codex:
         settings["providers"] = {"codex": {"body": {"reasoning": {"effort": effort}}}}
+    elif neon:
+        settings["providers"] = {"a0": {"body": {"reasoning_effort": effort}}}
     put(h / "config.json", json.dumps(settings))
     put(h / ".env", ("CODEX_ACCESS_TOKEN" if codex else "A0_API_KEY") + "=" + key + "\n")
     put("/lab/home/trust.json", '{"/work":true}')
@@ -87,9 +90,9 @@ elif j["arm"] == "pi":
     args = ["pi", "-p", "--approve", "--mode", "json", "--no-session"]
     put(h / "models.json", json.dumps({"providers": {"a0": {
         "baseUrl": "https://llm.agent-zero.ai/v1", "api": "openai-completions",
-        "apiKey": key, "models": [{"id": model}],
+        "apiKey": key, "models": [{"id": model, "reasoning": True}],
     }}}))
-    args += ["-e", "/opt/venice.ts", "--model", "a0/" + model, c["task"]]
+    args += ["-e", "/opt/venice.ts", "--thinking", effort, "--model", "a0/" + model, c["task"]]
     prompt = ""
 else:
     for path, data in j["auth"].items():

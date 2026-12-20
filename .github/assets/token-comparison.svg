@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1200" height="650" viewBox="0 0 1200 650" role="img" aria-labelledby="title desc">
   <title id="title">Token consumption benchmark</title>
-  <desc id="desc">Total tokens on matched tasks. Gemini 4 Neon, 23 pairs: A0 Lite 176,839 vs Pi 393,324. GPT 6.3 Astra, 25 pairs: A0 Lite 88,237 vs Codex CLI 1,038,738. Opus 5.5, 25 pairs: A0 Lite 160,414 vs Claude Code 1,797,756. All bars use the same linear scale.</desc>
+  <desc id="desc">Total tokens on matched tasks. Gemini 4 Neon, 25 pairs: A0 Lite 105,743 vs Pi 258,104. GPT 6.3 Astra, 25 pairs: A0 Lite 88,237 vs Codex CLI 1,038,738. Opus 5.5, 25 pairs: A0 Lite 160,414 vs Claude Code 1,797,756. All bars use the same linear scale.</desc>
   <defs>
     <linearGradient id="blue" x2="0" y2="1"><stop stop-color="#159aff"/><stop offset="1" stop-color="#0066f5"/></linearGradient>
     <linearGradient id="navy" x2="0" y2="1"><stop stop-color="#303f70"/><stop offset="1" stop-color="#101939"/></linearGradient>
@@ -17,12 +17,12 @@
     <path d="M410 488V616M790 488V616" stroke="#c2daee" stroke-width="2"/>
     <g text-anchor="middle">
       <g aria-label="Gemini 4 Neon">
-        <path fill="url(#blue)" d="M77 466V438.62q0-10 10-10h102q10 0 10 10V466Z"/>
-        <text x="138" y="412.62" font-size="32" fill="#0066dd">177k</text>
+        <path fill="url(#blue)" d="M77 466V453.65q0-10 10-10h102q10 0 10 10V466Z"/>
+        <text x="138" y="427.65" font-size="32" fill="#0066dd">106k</text>
         <use xlink:href="#a0" x="138" y="511"/>
         <text x="138" y="563" font-size="22">A0 Lite</text>
-        <path fill="url(#navy)" d="M241 466V392.86q0-10 10-10h102q10 0 10 10V466Z"/>
-        <text x="302" y="366.86" font-size="32" fill="#101939">393k</text>
+        <path fill="url(#navy)" d="M241 466V421.44q0-10 10-10h102q10 0 10 10V466Z"/>
+        <text x="302" y="395.44" font-size="32" fill="#101939">258k</text>
         <use xlink:href="#pi" x="302" y="511"/>
         <text x="302" y="563" font-size="22">Pi</text>
         <text x="220" y="614" font-size="30">Gemini 4 Neon</text>

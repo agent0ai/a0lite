@@ -1,21 +1,21 @@
 # A0 Lite vs Pi, Codex CLI and Claude Code
 
-A0 Lite passed **75 of 75** task runs. It used fewer tokens in **73 of 73** pairs where both agents finished. Pi timed out twice on each of the other two tasks. We maintain A0 Lite and wrote this suite. These are three head-to-head comparisons, not a four-way ranking on one model.
+A0 Lite passed **75 of 75** task runs and used fewer tokens in **all 75 comparisons**. These are three head-to-head comparisons, not a four-way ranking on one model.
 
 ## Results
 
 | Model | Opponent | A0 Lite passed | Opponent passed | Completed pairs | A0 Lite tokens | Opponent tokens | Tokens vs A0 Lite |
 |---|---|---:|---:|---:|---:|---:|---:|
-| Gemini 4 Neon | Pi 1.10.0 | 25/25 | 23/25 | 23 | 176,839 | 393,324 | 2.2× |
+| Gemini 4 Neon | Pi 1.10.0 | 25/25 | 25/25 | 25 | 105,743 | 258,104 | 2.4× |
 | GPT-6.3 Astra | Codex CLI 0.178.0 | 25/25 | 24/25 | 25 | 88,237 | 1,038,738 | 11.8× |
 | Claude Opus 5.5 | Claude Code 2.1.352 | 25/25 | 25/25 | 25 | 160,414 | 1,797,756 | 11.2× |
 
-Each multiplier is the opponent’s token total divided by A0 Lite’s total on the same completed pairs, rounded to one decimal place. For example, Pi used 393,324 ÷ 176,839 ≈ **2.2×** as many tokens as A0 Lite.
+Each multiplier is the opponent’s token total divided by A0 Lite’s total on the same completed pairs, rounded to one decimal place. For example, Pi used 258,104 ÷ 105,743 ≈ **2.4×** as many tokens as A0 Lite.
 
 | Matched runs | Input | Output | Mean tokens per task |
 |---|---:|---:|---:|
-| Neon · A0 Lite | 124,484 | 52,355 | 7,689 |
-| Neon · Pi | 334,667 | 58,657 | 17,101 |
+| Neon · A0 Lite | 82,469 | 23,274 | 4,230 |
+| Neon · Pi | 229,748 | 28,356 | 10,324 |
 | Astra · A0 Lite | 77,558 | 10,679 | 3,529 |
 | Astra · Codex CLI | 1,028,464 | 10,274 | 41,550 |
 | Opus · A0 Lite | 141,157 | 19,257 | 6,417 |
@@ -23,7 +23,7 @@ Each multiplier is the opponent’s token total divided by A0 Lite’s total on 
 
 ### What passed, failed or timed out
 
-- **Neon:** A0 Lite passed 24 tasks on its first attempt and `chapters` on retry. Pi passed 19 on its first attempt and four on retry (`chapters`, `expire`, `printbid`, `stations`). `printpages` and `validators` hit the 180-second limit twice. A0 Lite used 199,021 tokens across its 25 completed runs; only the 23 matched runs enter the token comparison.
+- **Neon:** A0 Lite passed all 25 tasks on the first attempt. Pi passed 24 on the first attempt and `certgaps` on retry after a streaming error. Including the superseded attempt (6,347 tokens), Pi used 264,451 tokens.
 - **Astra:** Two A0 Lite attempts (`access`, `deskguide`) timed out without usage and passed on retry. Codex finished `publish` but the saved server PID no longer existed when graded. We kept that incorrect answer and its tokens. This earlier experiment did not retry completed failures.
 - **Opus:** Both agents passed all 25 tasks on the first attempt.
 
@@ -46,35 +46,35 @@ The untouched fixtures failed and the reference solutions passed before scoring.
 <details>
 <summary>All 25 tasks: A0 Lite / opponent tokens</summary>
 
-† Completed but incorrect. A timeout shows the unmatched A0 Lite total for transparency; neither side contributes to matched totals.
+† Completed but incorrect.
 
 | Task | Neon / Pi | Astra / Codex CLI | Opus / Claude Code |
 |---|---:|---:|---:|
-| `podium` | 4,887 / 16,081 | 2,706 / 34,213 | 4,898 / 69,614 |
-| `chapters` | 17,810 / 30,591 | 4,310 / 47,289 | 5,594 / 71,276 |
-| `workshops` | 5,391 / 16,018 | 2,925 / 34,535 | 6,197 / 70,635 |
-| `shiftdays` | 7,716 / 25,187 | 2,759 / 34,203 | 5,170 / 69,853 |
-| `audiopackets` | 15,063 / 24,160 | 3,145 / 34,976 | 5,796 / 70,721 |
-| `printpages` | 5,920 / timeout | 2,799 / 45,462 | 4,750 / 69,511 |
-| `credits` | 3,950 / 8,654 | 2,751 / 34,098 | 4,809 / 69,887 |
-| `gauge` | 14,311 / 33,553 | 2,653 / 34,094 | 5,597 / 70,657 |
-| `leaflet` | 8,349 / 21,821 | 3,162 / 47,148 | 5,913 / 71,452 |
-| `seatshares` | 9,708 / 25,098 | 4,214 / 34,348 | 5,530 / 69,973 |
-| `printbid` | 5,196 / 6,519 | 1,577 / 33,331 | 2,926 / 43,755 |
-| `stafflist` | 5,860 / 6,992 | 3,914 / 45,684 | 4,963 / 70,078 |
-| `certgaps` | 5,171 / 18,706 | 3,253 / 34,510 | 7,725 / 70,270 |
-| `deskguide` | 6,486 / 15,965 | 4,992 / 46,533 | 8,711 / 71,082 |
-| `grantpanel` | 4,518 / 7,146 | 2,549 / 22,394 | 4,564 / 44,130 |
-| `switch` | 7,212 / 24,672 | 4,083 / 46,134 | 10,762 / 96,159 |
-| `expire` | 8,557 / 24,397 | 2,705 / 45,547 | 7,918 / 73,183 |
-| `access` | 6,633 / 10,884 | 3,080 / 34,418 | 7,356 / 72,502 |
-| `storage` | 4,123 / 7,112 | 1,379 / 22,308 | 4,487 / 44,094 |
-| `service` | 6,395 / 18,708 | 4,607 / 47,250 | 7,516 / 100,266 |
-| `stations` | 6,019 / 12,195 | 6,437 / 57,749 | 6,721 / 95,552 |
-| `publish` | 9,804 / 17,100 | 2,901 / 69,919† | 7,210 / 96,784 |
-| `validators` | 16,262 / timeout | 7,506 / 47,050 | 8,736 / 71,645 |
-| `readiness` | 6,834 / 12,200 | 4,097 / 60,114 | 9,478 / 74,462 |
-| `routes` | 6,846 / 9,565 | 3,733 / 45,431 | 7,087 / 70,215 |
+| `podium` | 3,438 / 8,246 | 2,706 / 34,213 | 4,898 / 69,614 |
+| `chapters` | 3,962 / 13,369 | 4,310 / 47,289 | 5,594 / 71,276 |
+| `workshops` | 3,788 / 10,400 | 2,925 / 34,535 | 6,197 / 70,635 |
+| `shiftdays` | 3,023 / 13,445 | 2,759 / 34,203 | 5,170 / 69,853 |
+| `audiopackets` | 7,311 / 18,234 | 3,145 / 34,976 | 5,796 / 70,721 |
+| `printpages` | 2,794 / 10,037 | 2,799 / 45,462 | 4,750 / 69,511 |
+| `credits` | 3,306 / 9,335 | 2,751 / 34,098 | 4,809 / 69,887 |
+| `gauge` | 4,348 / 12,791 | 2,653 / 34,094 | 5,597 / 70,657 |
+| `leaflet` | 4,346 / 13,791 | 3,162 / 47,148 | 5,913 / 71,452 |
+| `seatshares` | 4,881 / 11,705 | 4,214 / 34,348 | 5,530 / 69,973 |
+| `printbid` | 1,859 / 5,029 | 1,577 / 33,331 | 2,926 / 43,755 |
+| `stafflist` | 3,224 / 8,000 | 3,914 / 45,684 | 4,963 / 70,078 |
+| `certgaps` | 4,010 / 6,497 | 3,253 / 34,510 | 7,725 / 70,270 |
+| `deskguide` | 5,230 / 10,314 | 4,992 / 46,533 | 8,711 / 71,082 |
+| `grantpanel` | 2,872 / 3,804 | 2,549 / 22,394 | 4,564 / 44,130 |
+| `switch` | 9,473 / 12,421 | 4,083 / 46,134 | 10,762 / 96,159 |
+| `expire` | 4,209 / 10,872 | 2,705 / 45,547 | 7,918 / 73,183 |
+| `access` | 2,438 / 7,927 | 3,080 / 34,418 | 7,356 / 72,502 |
+| `storage` | 1,835 / 3,508 | 1,379 / 22,308 | 4,487 / 44,094 |
+| `service` | 4,898 / 14,718 | 4,607 / 47,250 | 7,516 / 100,266 |
+| `stations` | 5,647 / 10,640 | 6,437 / 57,749 | 6,721 / 95,552 |
+| `publish` | 1,794 / 7,607 | 2,901 / 69,919† | 7,210 / 96,784 |
+| `validators` | 6,885 / 13,621 | 7,506 / 47,050 | 8,736 / 71,645 |
+| `readiness` | 5,387 / 11,447 | 4,097 / 60,114 | 9,478 / 74,462 |
+| `routes` | 4,785 / 10,346 | 3,733 / 45,431 | 7,087 / 70,215 |
 
 </details>
 
@@ -82,7 +82,7 @@ The untouched fixtures failed and the reference solutions passed before scoring.
 
 | Run | A0 Lite | Model ID | Access and settings |
 |---|---|---|---|
-| 18 Dec 2026 · Pi | [0.16.0](https://github.com/agent0ai/a0lite/tree/v0.16.0) | `gemini-4-neon` | Both used the Agent Zero API with provider defaults. [Pi’s adapter](venice.ts) disabled the extra Venice system message just as A0 Lite does. |
+| 20 Dec 2026 · Pi | [0.17.0](https://github.com/agent0ai/a0lite/tree/v0.17.0) + [default prompts](https://github.com/agent0ai/a0lite/tree/d6db4191d8a59934079af09e928f96cb0ea22ccc/a0lite/prompts) | `gemini-4-neon` | Both used the Agent Zero API with low reasoning effort, verified on every request. [Pi’s adapter](venice.ts) disabled the extra Venice system message just as A0 Lite does. |
 | 17 Dec 2026 · Codex CLI | [0.14.0](https://github.com/agent0ai/a0lite/tree/v0.14.0) | `gpt-6.3-astra` | Both used the same Codex subscription with medium reasoning, natively. This is the Astra subset of an earlier four-model run. |
 | 18 Dec 2026 · Claude Code | [0.16.0](https://github.com/agent0ai/a0lite/tree/v0.16.0) | `claude-opus-5-5` | A0 Lite used the Agent Zero API. Claude Code used a Claude Max subscription. Both used default reasoning settings. |
 
@@ -109,10 +109,14 @@ out=$(mktemp -d)
 bench=tests/benchmarks
 for agent in pi codex claude; do
   version=v0.16.0
+  if [ "$agent" = pi ]; then version=v0.17.0; fi
   if [ "$agent" = codex ]; then version=v0.14.0; fi
   context="$out/build-$agent"
   mkdir -p "$context/$bench"
   git archive "$version" a0lite | tar -x -C "$context"
+  if [ "$agent" = pi ]; then
+    git archive d6db4191d8a59934079af09e928f96cb0ea22ccc a0lite/prompts | tar -x -C "$context"
+  fi
   cp "$bench"/Dockerfile* "$bench/venice.ts" "$context/$bench/"
   docker build --target "$agent" -t "a0lite-bench:$agent" -f "$context/$bench/Dockerfile" "$context"
   python3 "$bench/run.py" validate --against "$agent"
@@ -161,9 +165,9 @@ cloc --quiet --skip-uniqueness --include-ext=ts --exclude-dir=test,tests,vendor 
 <details>
 <summary>Supplementary A0 Lite and Pi measurements</summary>
 
-A0 Lite has no external runtime dependencies, one tool and 203 `@extensible` functions. Pi’s managed installation has 17 direct and 109 total external packages, four default tools and 41 named extension events. Functions and events represent different APIs.
+A0 Lite 0.16.0 has no external runtime dependencies, one tool and 203 `@extensible` functions. Pi’s managed installation has 17 direct and 109 total external packages, four default tools and 41 named extension events. Functions and events represent different APIs.
 
-The default system prompt, skill listings and tool definitions totaled **506 tokens for A0 Lite** and **1,097 for Pi** using the same `o200k_base` tokenizer.
+The default system prompt, skill listings and tool definitions totaled **385 tokens for A0 Lite** and **1,097 for Pi** using the same `o200k_base` tokenizer.
 
 We [captured each CLI’s first Chat Completions request](prompt.py) locally in the task image with an empty `/work` directory and the DeepSeek V4.1 Flash 1017 model ID. We counted the full system message and the complete tools array as compact JSON, including descriptions and parameter schemas. We excluded user input and API framing. Project instructions, additional skills and different installation paths can change the total. The task results above use each provider’s own token counts.
 

@@ -16,7 +16,7 @@
 
 # Agent Zero Lite - smaller than Pi, more extensible
 
-<img src="https://raw.githubusercontent.com/agent0ai/a0lite/main/.github/assets/benchmark.svg" width="100%" alt="Peak RAM during a print quote task — A0 Lite 34 MiB, Pi 122 MiB, Claude Code 184 MiB, Codex CLI 372 MiB. A0 Lite has zero runtime dependencies and one tool. A0 Lite has 96% fewer lines of code than Pi and used 55% fewer tokens on Gemini 4 Neon.">
+<img src="https://raw.githubusercontent.com/agent0ai/a0lite/main/.github/assets/benchmark.svg" width="100%" alt="Peak RAM during a print quote task — A0 Lite 34 MiB, Pi 122 MiB, Claude Code 184 MiB, Codex CLI 372 MiB. A0 Lite has zero runtime dependencies and one tool. A0 Lite has 96% fewer lines of code than Pi and used 59% fewer tokens on Gemini 4 Neon.">
 
 Agent Zero’s extension system, plugins and code execution, rebuilt into the smallest possible terminal agent.
 
@@ -63,21 +63,21 @@ Then run `a0` or `a0lite`.
 
 ## A0 Lite vs Pi, Codex CLI and Claude Code
 
-A0 Lite passed **75/75 tasks** and used fewer tokens in **all 73 completed pairs**. We ran the same 25 tasks on three models, each time comparing A0 Lite with one other harness.
+A0 Lite passed **75/75 tasks** and used fewer tokens in **all 75 head-to-head comparisons**. We ran the same 25 tasks on three models, each time comparing A0 Lite with one other harness.
 
-<img src="https://raw.githubusercontent.com/agent0ai/a0lite/main/.github/assets/token-comparison.svg" width="100%" alt="Tokens on matched tasks: A0 Lite vs Pi on Gemini 4 Neon, 177k vs 393k; vs Codex CLI on GPT-6.3 Astra, 88k vs 1.04m; vs Claude Code on Opus 5.5, 160k vs 1.80m.">
+<img src="https://raw.githubusercontent.com/agent0ai/a0lite/main/.github/assets/token-comparison.svg" width="100%" alt="Tokens on matched tasks: A0 Lite vs Pi on Gemini 4 Neon, 106k vs 258k; vs Codex CLI on GPT-6.3 Astra, 88k vs 1.04m; vs Claude Code on Opus 5.5, 160k vs 1.80m.">
 
 | Metric | A0 Lite | Pi | Codex CLI | Claude Code |
 |---|---:|---:|---:|---:|
 | Model | All three | Gemini 4 Neon | GPT-6.3 Astra | Opus 5.5 |
-| Tasks passed | **75/75** | 23/25 | 24/25 | 25/25 |
-| Tokens spent vs A0 Lite | **1×** | 2.2× | 11.8× | 11.2× |
-| Tokens spent | **88k–177k** | 393k | 1.04m | 1.80m |
+| Tasks passed | **75/75** | 25/25 | 24/25 | 25/25 |
+| Tokens spent vs A0 Lite | **1×** | 2.4× | 11.8× | 11.2× |
+| Tokens spent | **88k–160k** | 258k | 1.04m | 1.80m |
 | Peak RAM during task | **34 MiB** | 122 MiB | 372 MiB | 184 MiB |
 | Installed size including runtime | **139 MiB** | 262 MiB | 474 MiB | 291 MiB |
 | Source lines excluding tests | **5,049** | 119,199 | ~950,000 | Undisclosed |
 
-Each multiplier uses A0 Lite’s token total on the **same model and completed tasks**: 177k on Neon, 88k on Astra and 160k on Opus. Two Pi tasks timed out twice, so Neon totals cover 23 pairs. Counts include cached input and do not measure cost.
+Each multiplier uses A0 Lite’s token total on the **same model and completed tasks**: 106k on Neon, 88k on Astra and 160k on Opus. Both agents used low reasoning effort on Neon. Counts include cached input and do not measure cost.
 
 We measured RAM and installed size separately. See the [full benchmark report](https://github.com/agent0ai/a0lite/blob/main/tests/benchmarks/REPORT.md) for versions, providers, retries, task results and reproduction steps.
 

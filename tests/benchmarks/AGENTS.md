@@ -11,6 +11,7 @@ This directory owns the task fixtures, graders, Docker images, token and RAM mea
 ## Local Contracts
 
 - Compare A0 Lite separately with Pi on Gemini 4 Neon, Codex CLI on GPT-6.3 Astra and Claude Code on Opus 5.5. Use identical fixtures within each pair and keep native prompts and tools. Record runtime versions, provider differences and model settings.
+- For Neon, use the pinned runtime and default prompts in the report. Both agents use the Agent Zero API with low reasoning effort and no extra Venice system message. Enable reasoning on Pi’s custom model.
 - Count first-request system text, default skill listings and tool definitions with the same tokenizer. Keep this separate from provider-reported task usage.
 - Measure full installs in the `idle` Docker stage, including shipped assets, dependencies, runtimes and package managers. Keep the release file list in `Dockerfile.dockerignore` current.
 - Count A0 Lite's `@extensible` functions and Pi's named `ExtensionAPI.on` events separately.
