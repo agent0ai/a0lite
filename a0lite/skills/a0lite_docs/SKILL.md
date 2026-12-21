@@ -37,7 +37,7 @@ It runs inside this very session, which `$A0LITE_SESSION` names, and prints what
 | `goal`, `goal finish \| fail \| pause` | The goal you are working on, if any; end it as reached or unreachable, or hold it to ask the user something |
 | `wait <minutes>` | Pause after this batch of tools. Resume automatically or on a message. Background terminals already notify on completion |
 | `cwd`, `cwd <path>` | The working directory of the session, or move the session to another one: A0 Lite reloads there, this chat goes on, and you are told the instructions that apply in the new place |
-| `message [--queue] <text>` | Send a message into this conversation from outside, see "Messages from outside" below |
+| `message [--queue | --wait] <text>` | Send a message into this conversation from outside, see "Messages from outside" below |
 | `terminals`, `terminals kill <session> \| all` | Your terminal sessions that run a command, each with how long and what; end one or all, the one you call it from included: to end a session of yours use `reset` |
 | `sessions` | Ids of the running sessions |
 | `update check`, `update -y` | Whether a newer A0 Lite is released; install it and restart into it, this chat goes on. `update on \| off` sets whether a start looks for one. Update only when the user asks for it |
@@ -69,7 +69,7 @@ The providers `anthropic` and `gemini` speak the APIs of Anthropic and Google th
 
 ## Messages from outside
 
-`$A0LITE message <text>` puts a message into this conversation, marked as not typed by the user. While you are answering you get it behind the tool calls that run; with `--queue` only when your turn is done. While you are idle it starts a new turn.
+`$A0LITE message <text>` puts a message into this conversation without adding a source label. While you are answering you get it behind the tool calls that run; with `--queue` only when your turn is done. While you are idle it starts a new turn. Quote free text as one argument. To send text beginning with an option, use `message -- <text>` or `message --wait -- <text>`. Use `goal -- <text>` for a literal goal like `pause`.
 
 Use it to be told of something you would otherwise have to keep checking: leave a script running that watches, and have it call you when there is news.
 
@@ -99,8 +99,9 @@ The paths are relative to the installation, the folder two levels above this fil
 - An extension is a Python file in `<config root>/extensions/`. Read `core/AGENTS.md` and the section "Any extension file" of `extensions/AGENTS.md` before you write one. A file of the same name as a bundled one replaces it.
 - A skill is `skills/<name>/SKILL.md` with `name` and `description` between `---` lines at its start. Put it in a config root or, to share across agents, in `~/.agents` or a trusted project's `.agents`. Closest wins, A0 Lite's own first at the same level.
 - A prompt is replaced by a file of the same name in `<config root>/prompts/`.
-- Launch a separate process with `--config='{"model":"..."}'` for temporary overrides. `--isolated` saves overrides and edits in the chat’s `config.json` and secrets in its `.env`. Resume restores them. `/new` and `/clear` copy them into a fresh chat. `$A0LITE --isolated --config='{"model":"..."}' message "task"` waits for the child’s answer.
-- Normally settings are in `<config root>/config.json`, secrets in the `.env` of the global root. Commands save to the user's own root, never into a project's `.a0lite`; edit that by hand when a setting is meant for everyone. A session reads the settings when it starts: a command changes them for the session it runs in at once, while a `config.json` edited by hand, or changed by another session, applies after `reload`.
+- Launch a separate process with `--config='{"model":"..."}'` for temporary overrides. `--isolated` saves overrides and edits in the chat’s `config.json` and secrets in its `.env`. Read-only commands create no chat. Resume restores saved settings. `/new` and `/clear` copy them into a fresh chat.
+- `$A0LITE --session= message --wait "task"` waits for a new agent’s answer and exits. Use `$A0LITE --chat=<id> message --wait "task"` for an existing chat. It uses the running session or loads the saved chat. `--session=<id>` requires a running session. A busy session rejects `--wait`; use `message` for delivery without waiting.
+- Normally settings are in `<config root>/config.json`, secrets in the `.env` of the global root. Commands save to the user's own root, never into a project's `.a0lite`; edit that by hand when a setting is meant for everyone. A session reads config roots, trust and settings when it starts: a command changes them for the session it runs in at once, while a `config.json` edited by hand, or changed by another session, applies after `reload`.
 - Publish: see `plugins/AGENTS.md`. For GitHub `owner/repo`, put `[![A0 Lite Plugin](https://api.agent-zero.ai/lite/plugins/badge.svg?repo=owner/repo)](https://www.agent-zero.ai/p/lite/plugins/?repo=owner/repo)` in `README.md`. Replace both coordinates. Publish only when asked.
 - A plugin is a folder `plugins/<author>/<repo>/` with extensions, skills and prompts that is turned on and off as one. `plugins` lists them, `plugins on|off <name>` toggles one, `plugins check <author/repo>` shows a plugin on GitHub with what it depends on and any warnings, `plugins install -y <author/repo>` installs it. A plugin is code of someone else that runs with the user's permissions: install one only when the user asked for it.
 - Changes take effect after `reload`.

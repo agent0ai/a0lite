@@ -102,6 +102,70 @@ def lock(call):
             output, _ = process.communicate(b"d\r\n/cwd", timeout=10)
             self.assertEqual(output.decode().splitlines(), [str(self.home)] * 2)
 
+    def test_read_only_commands_do_not_create_chats(self):
+        for flags in ([], ["--isolated"], ["--isolated", '--config={"model":"private"}']):
+            self.launch(*flags, "help")
+            self.launch(*flags, "model")
+        self.assertFalse((paths.HOME / "chats").exists())
+        self.assertIn("requires a command", self.launch("--session=missing", ok=False))
+        self.launch("--isolated", '--config={"provider":"openrouter"}', "model", "changed")
+        folder, = (paths.HOME / "chats").iterdir()
+        self.assertEqual(self.launch("--chat=" + folder.name, "model"), "changed\n")
+
+    def test_config_destination_does_not_open_a_chat(self):
+        extensions = paths.personal() / "extensions"
+        extensions.mkdir(parents=True)
+        (extensions / "settings.py").write_text("""from pathlib import Path
+from core import config
+from core.commands import command
+
+@command("settings", "Write settings")
+def settings(args):
+    if args:
+        config.local = Path(args)
+    config.set_env("TEST_SETTING", "test")
+    config.save({"model": "changed"})
+""")
+        root = self.home / "settings"
+        self.launch("settings", str(root))
+        self.assertEqual(config.read(root / "config.json")["model"], "changed")
+        self.assertFalse((paths.HOME / "chats").exists())
+        self.chat.write(dict(self.chat.fresh("old"), title="Old"), ["input"], [{"text": "history"}])
+        old = self.chat.folder("old")
+        before = {f: f.read_bytes() for f in old.iterdir()}
+        self.launch("--isolated", "settings", str(old))
+        self.assertEqual(list(old.parent.iterdir()), [old])
+        for file, data in before.items():
+            self.assertEqual(file.read_bytes(), data)
+        self.launch("--isolated", "settings")
+        private, = set(old.parent.iterdir()) - {old}
+        self.assertTrue(private.name.isalnum())
+        self.assertEqual(self.launch("--chat=" + private.name, "model"), "changed\n")
+
+    def test_typo_does_not_grant_trust(self):
+        (self.home / "AGENTS.md").touch()
+        self.assertIn("Usage", self.launch("trust", "of", ok=False))
+        self.assertFalse((paths.HOME / "trust.json").exists())
+
+    def test_saved_clear_and_reload(self):
+        self.chat.write(dict(self.chat.fresh("old"), title="Old"), [], [])
+        self.assertNotIn("Old", self.launch("--chat=old", "clear", text="/title\n"))
+        self.assertEqual(self.launch("--chat=old", "reload", text="/title\n"), "")
+        self.assertEqual(self.launch("--chat=old", "title"), "Old\n")
+
+    def test_failed_import_removes_hooks_and_commands(self):
+        folder = paths.personal() / "extensions"
+        folder.mkdir(parents=True)
+        (folder / "broken.py").write_text("""from core.commands import command
+from core.extensions import before
+@command("half", "Broken")
+def half(args): pass
+@before("core.kernel.run")
+def skip(call): call.result = 0
+raise ValueError("broken")
+""")
+        self.assertIn("Unknown command: half", self.launch("half", ok=False))
+
     def test_launch_settings(self):
         file = paths.personal() / "config.json"
         file.parent.mkdir(parents=True)
@@ -110,6 +174,9 @@ def lock(call):
         for bad in ("[]", "{"):
             self.assertIn("--config", run("--isolated", "--config=" + bad, ok=False))
         self.assertIn("running session", run("--session=parent", "--isolated", "model", ok=False))
+        self.assertIn("running session", run("--session=parent", "--chat=other", "model", ok=False))
+        self.assertIn("No chat", run("--chat=missing", "model", ok=False))
+        self.assertIn("--chat", run("--chat=../invalid", "model", ok=False))
         self.assertIn("No chat", run("--isolated", '--config={"model":"private"}', "resume", "missing", ok=False))
         self.assertFalse((paths.HOME / "chats").exists())
         self.assertEqual(run('--config={"model":"temporary"}', "model"), "temporary\n")
@@ -122,9 +189,12 @@ def lock(call):
         local = folder / "config.json"
         self.assertEqual(json.loads(local.read_text()), values)
         self.assertIn("/goal ", run("help"))
-        self.assertNotIn("/goal ", run("resume", folder.name, "help"))
+        self.env["A0LITE_SESSION"] = "parent"
+        self.assertNotIn("/goal ", run("--chat=" + folder.name, "help"))
+        self.assertEqual(run("--chat=" + folder.name, "model", text="/model unexpected\n"), "private\n")
+        self.env.pop("A0LITE_SESSION")
         self.assertEqual(run("resume", folder.name, "model"), "private\n")
-        run("resume", folder.name, "model", "changed")
+        run("--chat=" + folder.name, "model", "changed")
         self.assertEqual(json.loads(local.read_text()), dict(values, model="changed"))
         self.assertEqual(file.read_text(), normal)
 
@@ -275,7 +345,7 @@ def probe(args):
                 background.waited(None)
                 wait.wait("10")
                 timer, watch = wait.timer, background.watch
-                steer.message("old chat")
+                await steer.message("old chat")
                 if action != "exit":
                     with mock.patch.object(os, "execve") as execute:
                         await commands.run(action)

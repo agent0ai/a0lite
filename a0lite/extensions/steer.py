@@ -7,8 +7,8 @@ Both lists are shown above the input box, and four keys move what is in them.
 
 import asyncio
 
-from core import config, kernel
-from core.commands import command
+from core import config, kernel, ui
+from core.commands import command, literal
 from core.extensions import Call, after, before, extensible
 
 from . import agent, chat, session
@@ -17,7 +17,6 @@ from . import input as box
 waiting: list[str] = []  # join the turn behind its next tool calls
 queued: list[str] = []  # sent when the turn is done
 paused: asyncio.Event | None = None  # set when a turn that is asked to pause may go on
-OUTSIDE = "[Sent to this session from outside, not typed by the user]\n"  # ahead of a message that `message` brings from there
 LISTS = (("Sent after next tool call (F2 send immediately, F3 edit):", waiting), ("Queued messages (F4 send now, F5 edit):", queued))
 
 box.KEYS.update({"\x1bOQ": "f2", "\x1bOR": "f3", "\x1bOS": "f4", "\x1b[12~": "f2", "\x1b[13~": "f3", "\x1b[14~": "f4"})
@@ -59,7 +58,9 @@ async def send(text: str, interrupt: bool = False) -> None:
         kernel.turn.cancel()
         await asyncio.wait([kernel.turn])
     box.echo(text)
-    await kernel.answer(text)
+    turn = await kernel.answer(text)  # a message beginning with / is still text
+    if turn.done() and not turn.cancelled() and (error := turn.exception()):
+        ui.fail(error)
 
 
 @box.on("enter")
@@ -83,7 +84,7 @@ def move(target: box.Box, key: str) -> bool:
     """F2 sends what waits at once, F4 moves the queue to what waits, F3 and F5 take a list back into the box to be edited."""
     text = target.text.strip()
     if key == "f2" and waiting:
-        chat.start(send("\n\n".join(take(waiting)), interrupt=True))
+        chat.start(send("\n\n".join(take(waiting)), interrupt=True), turn=True)
     elif key == "f4":
         add(*take(queued))
     elif key != "f2" and not target.label:
@@ -125,31 +126,29 @@ def pause_now(args: str) -> None:
         pause()
 
 
-@command("message", "Send the agent a message, also from outside the session: message <text>", options={"--queue": "Send it when the answer is done: --queue <text>"})
-def message(args: str):
-    """A message for the agent, as if it was entered: during an answer it joins the turn behind its next tool calls,
-    or with `--queue` waits for the turn to end; otherwise it starts a turn. One from outside the session is marked."""
+OPTIONS = {"--queue": "Send after the current turn", "--wait": "Wait for the final answer"}
+
+
+@command("message", "Send a message: message [option] <text>", options=OPTIONS)
+@extensible
+async def message(args: str) -> None:
+    """Deliver now or after this turn. With --wait, run one turn and return its answer."""
     flag, _, rest = args.partition(" ")
-    text = (rest if flag == "--queue" else args).strip()
-    if not text or not chat.meta:
-        raise ValueError("Usage, inside a session: message [--queue] <text>")
-    if config.local and not session.server:
-        return once(text)
-    text = text if session.local() else OUTSIDE + text
+    text = (rest if flag in OPTIONS else args).strip()
+    if (flag in OPTIONS and text.partition(" ")[0] in OPTIONS) or not (text := literal(text)):
+        raise ValueError("Usage: message [--queue | --wait] <text>")
+    if flag == "--wait":
+        return await agent.prompt(text)
+    if not session.server:
+        raise ValueError("Use message inside a session or message --wait <text> to start one")
     if kernel.busy():
         (queued.append if flag == "--queue" else add)(text)
     else:
-        chat.start(send(text))
-
-
-async def once(text: str) -> None:
-    """Answer a standalone message before the isolated process exits."""
-    await kernel.start()
-    turn = await kernel.answer(text, strict=True)
-    await turn
+        chat.start(send(text), turn=True)
 
 
 @command("stop", "Interrupt the answer that is being made")
+@extensible
 def stop_now(args: str) -> None:
     answering()
     stop()
@@ -184,7 +183,7 @@ def follow(call: Call) -> None:
     global paused
     paused = None
     if call.exception is None and (waiting or queued):
-        chat.start(send("\n\n".join(take(waiting)) or queued.pop(0)))
+        chat.start(send("\n\n".join(take(waiting)) or queued.pop(0)), turn=True)
 
 
 @after("extensions.input.notes")

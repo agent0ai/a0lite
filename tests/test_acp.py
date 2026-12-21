@@ -18,19 +18,28 @@ class Model(BaseHTTPRequestHandler):
     """Calls the terminal first, then says which model it is and what the terminal wrote. One asked to wait never answers."""
 
     waiting = threading.Event()
+    started = threading.Event()
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         last = body["messages"][-1]
+        if last["content"] == "fail":
+            return self.send_error(400, "Model refused")
         if last["content"] == "wait":
+            self.started.set()
             return self.waiting.wait(30)
         if "correction" in last["content"]:
             last = body["messages"][-2]
         command = "echo $A0LITE_SESSION in $PWD $TEST_SCOPE"
+        if last["content"] == "reload now":
+            command = '$A0LITE reload'
         if last["content"] == "/literal\ntext":
             command = 'for i in {1..100}; do test -f "$HOME/steered" && break; sleep .05; done; ' + command
         call = {"index": 0, "id": "c1", "function": {"name": "terminal", "arguments": json.dumps({"command": command})}}
         deltas = [{"content": body["model"] + ": " + last["content"].strip()}] if last["role"] == "tool" else [{"content": "On it."}, {"tool_calls": [call]}]
+        if last["content"] in ("first", "second", "third"):
+            prompts = ",".join(m["content"] for m in body["messages"] if m["role"] == "user")
+            deltas = [{"content": prompts + ": ok"}]
         self.send_response(200)
         self.end_headers()
         self.wfile.write("".join(f"data: {json.dumps({'choices': [{'delta': delta}]})}\n\n" for delta in deltas).encode())
@@ -46,6 +55,8 @@ class AcpTest(unittest.TestCase):
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
+        Model.waiting.clear()
+        Model.started.clear()
         self.addCleanup(Model.waiting.set)
         self.config = self.home / ".a0lite/config/.a0lite/config.json"
         self.config.parent.mkdir(parents=True)
@@ -84,6 +95,34 @@ class AcpTest(unittest.TestCase):
     def ask(self, agent: subprocess.Popen, method: str, **params) -> dict:
         return self.answer(agent, self.send(agent, method, **params))[0]
 
+    def test_piped_input_is_resumable_and_listed(self):
+        for flags in (["--session="], ["--isolated"]):
+            target = self.client(*flags)
+            output, _ = target.communicate("/sessions\nfirst\n", timeout=8)
+            chat = output.splitlines()[0]
+            self.assertIn("first: ok", output)
+            saved = "--chat=" + chat
+            child = self.client(saved, "message", "--wait", '"second"')
+            self.assertEqual(child.wait(8), 0)
+            self.assertEqual(child.stdout.read(), "first,second: ok\n")
+            listing = self.client("resume").communicate(timeout=5)[0]
+            self.assertRegex(listing, chat + r" +\d+s +second")
+
+    def test_idle_pipe_finishes_a_socket_turn_with_stdin_open(self):
+        agent = self.client("pipe")
+        chat = json.loads(agent.stdout.readline())["session"]
+        self.config.write_text("invalid caller config")  # only the destination executes this command
+        caller = self.client("--chat=" + chat, "message", "--wait", "first")
+        self.assertEqual(caller.wait(8), 0)
+        self.assertEqual(caller.stdout.read(), "first: ok\n")
+        self.assertEqual(agent.wait(5), 0)
+        self.assertEqual(json.loads(agent.stdout.readlines()[-1]), {"done": True})
+
+    def test_pipe_replaces_an_idle_wait(self):
+        agent = self.client("pipe")
+        output, _ = agent.communicate('{"command":"/wait 10"}\n{"command":"/wait 0.001"}\n', timeout=10)
+        self.assertEqual(json.loads(output.splitlines()[-1]), {"done": True})
+
     def test_pipe_steers_and_resumes(self):
         def request(**fields):
             agent.stdin.write(json.dumps(fields) + "\n")
@@ -111,24 +150,172 @@ class AcpTest(unittest.TestCase):
         folder = self.home / ".a0lite/chats" / chat
         history = [json.loads(line) for line in (folder / "messages.jsonl").read_text().splitlines()]
         self.assertEqual(history[1]["content"], "/literal\ntext")
-        self.assertIn("correction", history[4]["content"])
+        self.assertTrue(history[4]["content"].startswith("correction\n"))
         self.assertEqual(json.loads(self.config.read_text()), self.settings)
-        agent = self.client("--isolated", "resume", chat, "pipe")
+        agent = self.client("--isolated", "--chat=" + chat, "pipe")
         self.assertEqual(read()["session"], chat)
         request(message="wait")
         request(command="/stop")
         self.assertEqual(read(), {"error": "Interrupted"})
         self.assertEqual(agent.wait(5), 0)
 
-    def test_isolated_message_runs_in_a_child_session(self):
-        env = dict(os.environ, HOME=str(self.home), A0LITE_HOME=str(self.home / ".a0lite"), A0LITE_SESSION="parent")
+    def test_message_requires_a_running_session_unless_waiting(self):
+        env = dict(os.environ, HOME=str(self.home), A0LITE_HOME=str(self.home / ".a0lite"))
+        env.pop("A0LITE_SESSION", None)
         env.pop("TEST_SCOPE", None)
-        result = subprocess.run([sys.executable, ENTRY, "--isolated", '--config={"model":"child"}', "message", "go"],
-                                cwd=self.home, env=env, capture_output=True, text=True, timeout=10)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        chat, = (self.home / ".a0lite/chats").iterdir()
-        self.assertIn(f"child: {chat.name} in {self.home} global", result.stdout)
-        self.assertEqual(json.loads(self.config.read_text()), self.settings)
+        for flags in ([], ["--isolated"]):
+            args = [sys.executable, ENTRY, *flags, '--config={"model":"child"}']
+            result = subprocess.run([*args, "message", "--wait", "go"], cwd=self.home, env=env, capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertRegex(result.stdout, r"^child: [a-z0-9]{10} in " + str(self.home) + " global$")
+            self.assertEqual(json.loads(self.config.read_text()), self.settings)
+            result = subprocess.run([*args, "message", "go"], cwd=self.home, env=env, capture_output=True, text=True, timeout=10)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("inside a session", result.stderr)
+
+    def test_message_wait_survives_reload_without_reading_stdin(self):
+        for flags in ([], ["--isolated"]):
+            child = self.client(*flags, "message", "--wait", "reload now")
+            self.assertEqual(child.wait(12), 0)
+            result = child.stdout.read()
+            self.assertIn("reloaded", result)
+            self.assertNotIn("On it.", result)
+
+    def test_live_and_saved_message_wait(self):
+        for flags in ([], ["--isolated"]):
+            target = self.client(*flags, "pipe")
+            chat = json.loads(target.stdout.readline())["session"]
+            remote = "--session=" + chat
+            target.stdin.close()
+            self.assertEqual(target.wait(5), 0)
+            target = self.client("resume", chat)
+            target.stdin.write("/sessions\n")
+            target.stdin.flush()
+            self.assertIn(chat, target.stdout.readline())
+            self.assertEqual(self.client("--chat=" + chat, "model").wait(5), 0)
+            self.assertEqual(self.client("--chat=" + chat, "--isolated", "model").wait(5), 1)
+            first = self.client("--chat=" + chat, "message", "--wait", "first")
+            self.assertEqual(first.wait(8), 0)
+            self.assertEqual(first.stdout.read(), "first: ok\n")
+            second = self.client(remote, "/message", "--wait", "second")
+            self.assertEqual(second.wait(8), 0)
+            self.assertEqual(second.stdout.read(), "first,second: ok\n")
+            self.assertIsNone(target.poll())
+            target.stdin.close()
+            self.assertEqual(target.wait(5), 0)
+            shown = target.stdout.read()
+            self.assertEqual(shown.count("first: ok"), 1)
+            self.assertEqual(shown.count("first,second: ok"), 1)
+            self.assertEqual(self.client(remote, "model").wait(5), 1)
+            third = self.client("--chat=" + chat, "--message", "--wait", "third")
+            self.assertEqual(third.wait(8), 0)  # stdin still open
+            self.assertEqual(third.stdout.read(), "first,second,third: ok\n")
+            self.assertEqual(self.client("--chat=" + chat, "message", "--wait", "fail").wait(8), 1)
+
+    def test_live_message_wait_errors_and_interruption(self):
+        target = self.client("--isolated")
+        target.stdin.write("/sessions\n")
+        target.stdin.flush()
+        chat = target.stdout.readline().strip()
+        remote = "--chat=" + chat
+        failed = self.client(remote, "message", "--wait", "fail")
+        self.assertEqual(failed.wait(8), 1)
+        self.assertIn("400", failed.stdout.read())
+        waiting = self.client(remote, "message", "--wait", "wait")
+        try:
+            self.assertTrue(Model.started.wait(8))
+            busy = self.client(remote, "message", "--wait", "busy")
+            self.assertEqual(busy.wait(5), 1)
+            self.assertIn("being answered", busy.stdout.read())
+            self.assertEqual(self.client(remote, "message", "later").wait(5), 0)
+            self.assertIsNone(waiting.poll())
+            self.assertEqual(self.client(remote, "stop").wait(5), 0)
+            self.assertEqual(waiting.wait(5), 1)
+            self.assertIn("Interrupted", waiting.stdout.read())
+        finally:
+            Model.waiting.set()
+        target.stdin.close()
+        self.assertEqual(target.wait(8), 0)
+
+    def test_live_message_wait_requires_a_reply(self):
+        target = self.client("--isolated")
+        target.stdin.write("/sessions\n")
+        target.stdin.flush()
+        remote = "--session=" + target.stdout.readline().strip()
+        waiting = self.client(remote, "message", "--wait", "wait")
+        try:
+            self.assertTrue(Model.started.wait(8))
+            self.assertEqual(self.client(remote, "exit").wait(5), 0)
+            self.assertEqual(waiting.wait(5), 1)
+        finally:
+            Model.waiting.set()
+
+    def test_pipe_commands_and_reload(self):
+        def run(*args, **request):
+            agent = self.client(*args, "pipe")
+            output, _ = agent.communicate(json.dumps(request) + "\n", timeout=12)
+            self.assertEqual(agent.returncode, 0)
+            return list(map(json.loads, output.splitlines()))
+
+        for flags in ([], ["--isolated"]):
+            events = run(*flags, message="reload now")
+            start = events[0]
+            self.assertEqual(events.count(start), 1)
+            self.assertIn("reloaded", events[-2]["assistant"])
+            self.assertEqual(events[-1], {"done": True})
+            resume = [*flags, "--chat=" + start["session"]]
+            self.assertEqual(run(*resume, command="/reload"), [start, {"code": 0, "output": ""}])
+            for command in ("/continue", "/message hello", "/message --wait hello", "/wait 0.001"):
+                events = run(*resume, command=command)
+                self.assertEqual(events[0], start)
+                self.assertTrue(events[1]["turn"])
+                self.assertIn(start["session"], events[-2]["assistant"])
+                self.assertEqual(events[-1], {"done": True})
+
+            for option in ("", "--queue ", "--wait "):
+                events = run(*resume, command="/message " + option + "/help")
+                self.assertEqual(events[-1], {"done": True})
+                history = self.home / ".a0lite/chats" / start["session"] / "messages.jsonl"
+                users = [m["content"] for m in map(json.loads, history.read_text().splitlines()) if m["role"] == "user"]
+                self.assertEqual(users[-1], "/help")
+            self.assertEqual(run(*resume, command="/goal limit 2")[1]["code"], 0)
+            events = run(*resume, command="/goal verify")
+            self.assertTrue(events[1]["turn"])
+            self.assertEqual(sum("tool" in e for e in events), 2)
+            self.assertEqual(events[-1], {"done": True})
+
+    def test_pipe_keeps_input_after_reload_and_waits_for_command_turns(self):
+        def request(**fields):
+            agent.stdin.write(json.dumps(fields) + "\n")
+            agent.stdin.flush()
+            return json.loads(agent.stdout.readline())
+
+        agent = self.client("pipe")
+        start = json.loads(agent.stdout.readline())
+        self.assertEqual(request(command="/restart"), {"code": 0, "output": ""})
+        self.assertEqual(request(command="/continue")["code"], 1)
+        self.assertTrue(request(command="/message --wait wait")["turn"])
+        self.assertEqual(request(command="/stop")["code"], 0)
+        self.assertEqual(json.loads(agent.stdout.readline()), {"error": "Interrupted"})
+        self.assertEqual(agent.wait(5), 0)
+        agent = self.client("--chat=" + start["session"], "pipe")
+        self.assertEqual(json.loads(agent.stdout.readline()), start)
+        self.assertTrue(request(command="/wait 10")["turn"])
+        self.assertEqual(request(command="/stop")["code"], 0)
+        self.assertEqual(json.loads(agent.stdout.readline()), {"error": "Interrupted"})
+        self.assertEqual(agent.wait(5), 0)
+
+    def test_pipe_preserves_command_attachments(self):
+        image = self.home / "sample.png"
+        image.write_bytes(b"pixels")
+        agent = self.client("pipe")
+        output, _ = agent.communicate(json.dumps({"command": f"/image {image}"}) + "\n", timeout=10)
+        start, reply = map(json.loads, output.splitlines())
+        self.assertEqual(reply["code"], 0)
+        history = self.home / ".a0lite/chats" / start["session"] / "messages.jsonl"
+        system, user = map(json.loads, history.read_text().splitlines())
+        self.assertEqual((system["role"], user["role"]), ("system", "user"))
+        self.assertEqual(user["content"][-1]["type"], "image_url")
 
     def test_sessions_run_side_by_side_each_with_its_own_saved_model(self):
         agent = self.client()

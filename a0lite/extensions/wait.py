@@ -19,9 +19,14 @@ held = 0.0  # minutes while this wait owns the pause, including before the tools
 
 async def wake(minutes: float) -> None:
     global timer
-    await asyncio.sleep(minutes * 60)
-    if not held:
-        await agent.ready()
+    try:
+        await asyncio.sleep(minutes * 60)
+        if not held:
+            await agent.ready()
+    except asyncio.CancelledError:
+        if not held and timer and timer is not asyncio.current_task():
+            return  # replaced, not interrupted
+        raise
     timer = None
     ui.write(ui.paint(f"Waited {minutes:g} minutes", "muted"))
     box.refresh()
@@ -36,7 +41,14 @@ def schedule(minutes: float) -> None:
     if timer:
         timer.cancel()
     until = time.time() + minutes * 60
-    timer = chat.start(wake(minutes)) if minutes else None
+    timer = chat.start(wake(minutes), turn=not held) if minutes else None
+
+
+@before("extensions.steer.stop_now")
+def stop(call: Call) -> None:
+    if timer and not kernel.busy():
+        schedule(0)
+        call.result = None
 
 
 @before("extensions.agent.more", order=-1)

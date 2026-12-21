@@ -68,8 +68,11 @@ class SkillsTest(unittest.TestCase):
         self.assertEqual(skills.discover()["shared"].path, parent)
         self.write("work/.a0lite/skills/shared/SKILL.md")
         near = self.write("work/project/.agents/skills/shared/SKILL.md")
+        self.assertEqual(skills.discover()["shared"].path, parent)  # roots stay fixed until reload
+        paths.hierarchy.cache_clear()
         self.assertEqual(skills.discover()["shared"].path, near)
         native = self.write("work/project/.a0lite/skills/shared/SKILL.md")
+        paths.hierarchy.cache_clear()
         self.assertEqual(skills.discover()["shared"].path, native)
         native.write_text("---\ndisable-model-invocation: true\n---")
         self.assertNotIn("shared", skills.discover())  # no farther copy leaks through

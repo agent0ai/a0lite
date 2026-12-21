@@ -99,16 +99,17 @@ def update(edit=None, *, persist=True) -> None:
         layers[file] = read(file)
     if edit:
         file = closest() / "config.json"
-        edit(layers.setdefault(file, {}))
+        layer = layers.setdefault(file, {})
+        if persist:
+            with locked():
+                current = copy.deepcopy(layer) if local and not file.exists() else read(file)
+                if edit(current) is not UNSET:
+                    write(file, json.dumps(current, indent=2) + "\n")
+        edit(layer)
     merged = {}
     for layer in layers.values():
         merge(merged, copy.deepcopy(layer))
     settings = merged
-    if edit and persist:
-        with locked():
-            current = read(file)
-            if edit(current) is not UNSET:
-                write(file, json.dumps(current, indent=2) + "\n")
 
 
 @extensible
@@ -161,7 +162,6 @@ def variables(root: Path) -> dict[str, str]:
 @extensible
 def set_env(name: str, value: str) -> None:
     """Set a variable for this process and keep it in the `.env` of the local or global root, readable by the user only."""
-    os.environ[name] = value
     file = (local or paths.personal()) / ".env"
     with locked():
         kept = []
@@ -169,6 +169,7 @@ def set_env(name: str, value: str) -> None:
             file.chmod(0o600)
             kept = [line for line in file.read_text(encoding="utf-8").splitlines() if variable(line)[0] != name]
         write(file, "\n".join([*kept, f"{name}={value}"]) + "\n")
+    os.environ[name] = value
 
 
 @extensible

@@ -70,11 +70,11 @@ async def prompt(params: dict) -> dict:
         raise RuntimeError("A message is being answered")
     text = "\n".join(block.get("text") or block.get("uri", "") for block in params["prompt"]).strip()
     if text.startswith("/"):
-        session.captured.set(output := [])
+        output = session.collect()
         await kernel.handle(text)
         say(box.CODE.sub("", "".join(output)))
         return {"stopReason": "end_turn"}
-    turn = await kernel.answer(text, strict=True)
+    turn = await kernel.answer(text)
     if turn.cancelled():
         return {"stopReason": "cancelled"}
     if error := turn.exception():
@@ -160,6 +160,8 @@ async def work() -> None:
     working = True
     if not session.server:
         await kernel.start()
+    if not chat.saved:
+        chat.save()
     os.write(1, (chat.meta["id"] + "\n").encode())  # which the router waits for
     os.dup2(2, 1)  # nothing else is for the router to read
     await (await lines()).read()
@@ -185,7 +187,7 @@ async def worker(id: str, cwd: str, out) -> asyncio.StreamWriter:
         raise ValueError("Invalid session id")
     arguments = [sys.executable, str(paths.ROOT / "__main__.py"), "--isolated"]
     if id:
-        arguments.extend(["resume", id])
+        arguments.append("--chat=" + id)
     arguments.extend(["acp", "worker"])
     process = await asyncio.create_subprocess_exec(*arguments, cwd=cwd, env=environment, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE)
     try:
@@ -245,6 +247,6 @@ async def serve() -> None:
 
 @command("acp", "Be an agent of the Agent Client Protocol on standard input and output; a client starts this")
 async def acp(args: str) -> None:
-    if box.on_terminal():
+    if box.on_terminal() or session.captured.get() is not None:
         raise RuntimeError("acp is started by an ACP client, which talks to it; it is not for a terminal")
     await (work() if args == "worker" else serve())

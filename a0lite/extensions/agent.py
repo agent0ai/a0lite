@@ -168,7 +168,7 @@ def count(usage: dict) -> None:
 
 
 @extensible
-async def turn(text: str) -> None:
+async def turn(text: str) -> str:
     """Answer a message: the model is asked, its tools run, and it is asked again until it answers without calling one.
 
     Extensions run around it: behind it `call.exception` says how the turn ended, None, a `CancelledError` when it
@@ -180,25 +180,25 @@ async def turn(text: str) -> None:
         renew()
     if text or attachments:  # `/continue` says nothing
         keep({"role": "user", "content": take(content(text) if text else [])})
-    await work(respond)
+    return await work(respond)
 
 
 @extensible
-async def work(job, *args) -> None:
+async def work(job, *args):
     """The model works until `job(*args)` is done: the steps of a turn, a compaction. Whoever shows that extends it;
     behind it `call.exception` says how the work ended, as behind `turn`."""
     global working
     previous, working = working, asyncio.current_task()
     finished.clear()
     try:
-        await job(*args)
+        return await job(*args)
     finally:
         working = previous
         if not working:
             finished.set()
 
 
-async def respond() -> None:
+async def respond() -> str:
     """Ask the model, run the tools it calls, and ask it again until it answers without calling one."""
     cuts = 0
     while True:  # until the model answers without calling a tool
@@ -238,12 +238,12 @@ async def respond() -> None:
         for message in joined:
             keep({"role": "user", "content": content(message)})
         if not calls and not joined:
-            break
+            return answer["content"]
 
 
 @after("core.kernel.message")
 async def reply(call: Call) -> None:
-    await turn(call.args[0])
+    call.result = await turn(call.args[0])
 
 
 @before("core.kernel.answer")
@@ -268,10 +268,19 @@ def idle(call: Call | None = None) -> None:
         raise RuntimeError("The agent is working on the conversation")
 
 
+@extensible
+def save_attachments() -> None:
+    """Keep pending input when the next turn will run in a different process."""
+    if attachments:
+        if not messages:
+            keep(opening())
+        keep({"role": "user", "content": take([])})
+
+
 @before("extensions.commands.reload", order=-2)  # ahead of all that takes the session down
 def reloading(call: Call) -> None:
     """A reload leaves the conversation whole and told of it. One during an answer goes on with that answer afterwards."""
-    if not chat.saved:
+    if not chat.saved or not session.server:
         return
     note("/reload", RELOADED)
     calls = next((message.get("tool_calls", []) for message in reversed(messages) if message["role"] == "assistant"), [])
@@ -279,10 +288,31 @@ def reloading(call: Call) -> None:
     for cut in calls:  # the calls that run now end with the process
         if cut["id"] not in answered:
             keep({"role": "tool", "tool_call_id": cut["id"], "content": f"[{RELOADED}. What the tools had running has ended.]"})
-    if attachments:
-        keep({"role": "user", "content": take([])})
+    save_attachments()
     if kernel.busy():
         call.args = ("continue reloaded",)  # what the new session runs first
+
+
+@extensible
+async def prompt(text: str) -> None:
+    """Return this turn's final answer to a waiting caller, or stream it to the session."""
+    idle()
+    local = not session.server
+    if local:
+        await session.serve()
+    output = session.waiting()
+    turn = await kernel.answer(text)
+    if output is not None and not turn.done():
+        await asyncio.wait([turn])
+    if not turn.done():  # a live reader owns streaming and interruption
+        return
+    if turn.cancelled():
+        raise RuntimeError("Interrupted")
+    answer = turn.result()
+    if output is not None:
+        output.append(answer + "\n")
+    elif local:
+        ui.write(answer)
 
 
 @command("continue", "Go on with the conversation where it stopped")
@@ -294,6 +324,8 @@ async def go_on(args: str = "") -> None:
         raise RuntimeError("There is no conversation to go on with")
     if not args:  # the user's own; after a reload the conversation says what happened
         note("/continue", "")
+    if not session.server:
+        return await prompt("")
     await kernel.answer("")
 
 

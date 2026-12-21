@@ -2,7 +2,7 @@
 
 A chat lives in `~/.a0lite/chats/<id>/`: `meta.json`, `scrollback.jsonl` (what was written and what the
 user sent, in order) and `inputs.json` (the last inputs, for Up and Down). It is written to disk
-with its first message, or at once when isolated.
+with its first message, private settings write or explicit save.
 """
 
 import asyncio
@@ -19,7 +19,7 @@ from core import config, kernel, paths, ui
 from core.commands import command
 from core.extensions import UNSET, Call, after, before, extensible
 
-from . import commands
+from . import commands, session
 from . import input as box
 
 INPUTS = 10  # inputs kept in inputs.json
@@ -28,10 +28,11 @@ UNITS = (("y", 31536000), ("mo", 2592000), ("w", 604800), ("d", 86400), ("h", 36
 meta: dict = {}  # the current chat: id, created, cwd, and what extensions keep there
 events: list[dict] = []  # its scrollback in order: {"kind": "out" | "err" | "in", "text": str}
 saved = False  # whether the chat is on disk
+interactive = False  # kernel.session owns the input loop
 first = ""  # a command the resumed session runs when it is up
 tasks: set[asyncio.Task] = set()  # work that belongs to this chat, beyond any one turn
 isolated = False  # explicit --isolated
-running = False
+private: Path | None = None  # writable layer selected for this chat
 overrides: dict = {}
 
 
@@ -41,27 +42,37 @@ def identifier() -> str:
 
 
 @extensible
-def launch(argv: list[str], isolate: bool, values: dict) -> None:
+def launch(argv: list[str], isolate: bool, values: dict, saved_id: str = "") -> None:
     """Select the launch layer before plugin discovery. Only an opened chat writes it."""
-    global isolated, overrides
+    global isolated, private, overrides
     isolated = isolate
+    private = None
     command, _, args = " ".join(argv).strip().partition(" ")
-    if command.lstrip("/-") == "resume":
-        id = args.strip().partition(" ")[0]
+    resume = command.lstrip("/-") == "resume"
+    if saved_id and resume:
+        raise ValueError("Choose a chat with --chat or resume, not both")
+    if saved_id or resume:
+        id = saved_id or args.strip().partition(" ")[0]
         if id.isalnum():
-            config.local = layer(id)
+            private = layer(id)
     elif isolated:
-        id = identifier()
-        config.local = layer(id)
+        private = folder(identifier())
 
+    if saved_id:
         @before("core.kernel.run", order=2)  # after trust
         def open_chat(call: Call) -> None:
-            if call.result is UNSET:
-                new(id)
+            if call.result is not UNSET:
+                return
+            try:
+                restore(saved_id)
+            except Exception as error:
+                ui.fail(error)
+                call.result = 1
 
-    if config.local:
+    if private:
+        config.local = private
         overrides = values
-    if values or config.local:
+    if values or private:
         config.save(values, persist=False)
 
 
@@ -103,8 +114,8 @@ def lines(file: Path) -> list[dict]:
 
 
 @extensible
-def start(work) -> asyncio.Task:
-    """Run work for this chat, independent of the command or turn that started it."""
+def start(work, *, turn: bool = False) -> asyncio.Task:
+    """Run work for this chat. Mark work that starts another answer for clients waiting for completion."""
     task = asyncio.create_task(work, context=contextvars.Context())
     tasks.add(task)
     task.add_done_callback(tasks.discard)
@@ -127,10 +138,20 @@ def fresh(id: str) -> dict:
 @extensible
 def new(id: str = "") -> None:
     """Open an empty chat at startup."""
-    meta.update(fresh(id or identifier()))
-    if config.local:
+    meta.update(fresh(id or (private.name if private else identifier())))
+    if private and config.local == private and overrides:
         config.save(overrides)
-        save()
+
+
+@after("core.config.save")
+@after("core.config.set_env")
+def private_edit(call: Call) -> None:
+    """A private edit needs a resumable chat, not just a loose settings file."""
+    if not private or config.local != private or saved or call.exception or not call.kwargs.get("persist", True):
+        return
+    if not meta:
+        meta.update(fresh(private.name))
+    save()
 
 
 @extensible
@@ -148,6 +169,8 @@ def save() -> None:
     global saved
     write(meta, box.history[-INPUTS:], None if saved else events)
     saved = True
+    if private and config.local == private and not (private / "config.json").exists():
+        config.save({})
 
 
 def write(info: dict, inputs: list, scrollback: list | None) -> None:
@@ -207,8 +230,14 @@ def chats() -> list[tuple[str, float, str]]:
     found = []
     for file in (paths.HOME / "chats").glob("*/meta.json"):
         try:
-            message = next((text for text in reversed(history(file.parent)) if not text.startswith("/")), "")
-            found.append((file.parent.name, (file.parent / "scrollback.jsonl").stat().st_mtime, message))
+            info = config.read(file)
+            message = info.get("last")
+            if message is None:
+                message = next((text for text in reversed(history(file.parent)) if not text.startswith("/")), "")
+            events = file.parent / "scrollback.jsonl"
+            log = file.parent / "messages.jsonl"
+            updated = max(events.stat().st_mtime, log.stat().st_mtime if log.exists() else 0)
+            found.append((file.parent.name, updated, message))
         except (OSError, ValueError):
             continue
     return sorted(found, key=lambda chat: -chat[1])
@@ -294,8 +323,8 @@ def change(id: str = "", command: str = "") -> None:
     if id:
         load(id, check=True)
     else:
-        if config.local:
-            id = clone(config.local)
+        if private and saved:
+            id = clone(private)
         ui.clear()
     argv = ["--isolated"] if isolated else []
     if id:
@@ -307,10 +336,16 @@ def change(id: str = "", command: str = "") -> None:
 
 @command("clear", "Clear the screen and start a new chat", "new")
 async def clear(args: str) -> None:
-    if running:
+    if meta:
         return change()
     ui.clear()
     await kernel.session()
+
+
+def restore(id: str) -> None:
+    load(id)
+    if private and config.local == private and (overrides or not (private / "config.json").exists()):
+        config.save(overrides)
 
 
 @command("resume", "Continue a saved chat: resume, or resume <id> [command to run in it]")
@@ -323,11 +358,9 @@ async def resume(args: str) -> None:
             return None
         return change(args)
     id, _, command = args.partition(" ")
-    if running:
+    if session.server:
         return change(id, command)
-    load(id)
-    if config.local and (overrides or not (config.local / "config.json").exists()):
-        config.save(overrides)
+    restore(id)
     first = command
     await kernel.session()
 
@@ -335,9 +368,10 @@ async def resume(args: str) -> None:
 @before("extensions.commands.restart")
 def stay(call: Call) -> None:
     """A reload goes on with the chat, when it is on disk; a command it was given is run in it."""
-    if saved and call.kwargs.get("resume"):
+    if call.kwargs.get("resume"):
         argv = call.args[0]
-        argv[:0] = ["resume", meta["id"]]
+        if saved:
+            argv[:0] = ["resume", meta["id"]] if interactive else ["--chat=" + meta["id"]]
         if isolated:
             argv.insert(0, "--isolated")
 
@@ -352,17 +386,21 @@ async def run_first(call: Call) -> None:
             await task
 
 
+@before("core.kernel.session")
+def enter(call: Call) -> None:
+    global interactive
+    interactive = True
+
+
 @before("core.kernel.start")
 def begin(call: Call) -> None:
     """An interactive session records the chat it was given, or opens its first one."""
-    global running
-    running = True
+    if not meta:
+        new()
     if not box.on_terminal():
         return
     sys.stdout, sys.stderr = Recorder(sys.stdout, "out"), Recorder(sys.stderr, "err")
-    if not meta:
-        new()
-    elif saved and events:
+    if saved and events:
         redraw()
 
 
@@ -382,7 +420,8 @@ def entered(call: Call) -> None:
 
 @after("core.kernel.message", order=-1)  # after validation, ahead of the agent
 def first_message(call: Call) -> None:
-    if meta and not saved:
+    if meta and (call.args[0] or not saved):
+        meta["last"] = call.args[0][:160]
         save()
 
 

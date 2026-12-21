@@ -383,7 +383,18 @@ class LlmTest(unittest.TestCase):
         self.config.forget("model")
         self.assertNotIn("model", self.config.load() | json.loads(mine.read_text()))
         config.layers = None  # as a restart
+        paths.hierarchy.cache_clear()
         self.assertEqual(self.config.load()["update"], "off")
+
+    def test_failed_writes_leave_settings_and_environment_alone(self):
+        before = config.load()
+        with mock.patch.object(config, "write", side_effect=OSError("full")):
+            with self.assertRaises(OSError):
+                config.save({"model": "lost"})
+            with self.assertRaises(OSError):
+                config.set_env("TEST_FAILED_SAVE", "lost")
+        self.assertEqual(config.load(), before)
+        self.assertNotIn("TEST_FAILED_SAVE", os.environ)
 
     def test_concurrent_processes_keep_each_others_settings(self):
         env = dict(os.environ, A0LITE_HOME=str(paths.HOME), PYTHONPATH=str(paths.ROOT))
@@ -745,11 +756,9 @@ for i in range(5):
             self.assertTrue(session.running(chat.meta["id"]))
             with contextlib.redirect_stdout(io.StringIO()) as printed, contextlib.redirect_stderr(io.StringIO()):
                 argv = ["--session=" + chat.meta["id"], "ping", "x"]
-                extensions.configure(argv)
-                code = await kernel.run(argv)
+                code = await extensions.configure(argv)
                 argv = ["--session=nobody", "ping"]
-                extensions.configure(argv)
-                missing = await kernel.run(argv)
+                missing = await extensions.configure(argv)
             chat.end()
             return code, missing, printed.getvalue()
 

@@ -23,19 +23,32 @@ from core.extensions import Call, after, before, extensible
 from . import chat
 from . import input as box
 
-target = ""  # the session to which this process sends its command
 INSTANCE = hashlib.sha256(os.fsencode(paths.HOME.resolve())).hexdigest()[:16]
 LIMIT = 16 * 2**20  # bytes one message may have
 server: asyncio.Server | None = None  # what this session listens with
 listener: socket.socket | None = None  # claimed before reading a saved chat
 listening: Path | None = None  # its socket
 connections: set[asyncio.StreamWriter] = set()
-captured: contextvars.ContextVar[list[str] | None] = contextvars.ContextVar("captured", default=None)  # output of a command from outside
+# Command output and, for a socket request, where to return it. Streaming clients already see the turn.
+captured: contextvars.ContextVar[tuple[list[str], Callable | None] | None] = contextvars.ContextVar("captured", default=None)
 
 
 def local() -> bool:
     """Whether what runs now was asked for in the session itself: not from outside, and not in a one-shot command."""
     return bool(box.boxes) and captured.get() is None
+
+
+def collect(reply: Callable | None = None) -> list[str]:
+    """Collect this command's output; a streaming client needs no socket reply callback."""
+    output = []
+    captured.set((output, reply))
+    return output
+
+
+def waiting() -> list[str] | None:
+    """The caller's output buffer, only when it needs the answer rather than a stream."""
+    if (current := captured.get()) and current[1]:
+        return current[0]
 
 
 @extensible
@@ -85,16 +98,18 @@ def kept(call: Call) -> None:
 
 
 @extensible
-async def receive(message: dict, reply: Callable[[dict], None]) -> None:
+async def receive(message: dict, reply: Callable[[dict], None], *, stream: bool = False) -> None:
     """One message from outside. Here `{"command": line}`: it runs, and what it wrote goes back with its exit code.
 
     An extension takes the messages of its own `type` in a `@before` that sets the result, and answers with
     `reply(message)`, as often as it likes and for as long as the connection is open.
     """
-    output: list[str] = []
-    captured.set(output)
+    output = collect(None if stream else reply)
     try:
         code = await commands.run(message["command"])
+    except SystemExit:
+        reply({"output": "".join(output), "code": 0})
+        raise
     except Exception as e:
         output.append(f"Error: {e}\n")
         code = 1
@@ -134,7 +149,11 @@ async def send(id: str, line: str) -> int:
     try:
         writer.write(json.dumps({"command": line}).encode() + b"\n")
         await writer.drain()
-        reply = json.loads(await reader.readline() or '{"output": "", "code": 0}')  # nothing comes from one that restarted or left
+        data = await reader.readline()
+        if not data:
+            ui.write("Session closed before replying", error=True)
+            return 1
+        reply = json.loads(data)
     finally:
         writer.close()
     ui.write(reply["output"], end="")
@@ -144,44 +163,59 @@ async def send(id: str, line: str) -> int:
 @before("core.extensions.configure")
 def launch(call: Call) -> None:
     """Route one launch to a running session or configure this process before loading plugins."""
-    global target
     argv = call.args[0]
-    command, overrides = [], None
-    named, isolated = None, False
-    for arg in argv:
+    named, saved, isolated, overrides = None, "", False, None
+    while argv:
+        arg = argv[0]
         if arg.startswith("--session="):
             named = arg.partition("=")[2]
-        elif not command and arg == "--isolated":
+        elif arg.startswith("--chat="):
+            saved = arg.partition("=")[2]
+            if not saved.isalnum():
+                raise ValueError("Use --chat=<id>")
+        elif arg == "--isolated":
             isolated = True
-        elif not command and arg.startswith("--config="):
+        elif arg.startswith("--config="):
             overrides = config.merge(overrides or {}, config.parse(arg.partition("=")[2], "--config"))
-        elif not command and (arg == "--config" or arg.startswith("--isolated=")):
-            raise ValueError("Use --isolated or --config='{...}'")
+        elif arg in ("--config", "--chat", "--session") or arg.startswith("--isolated="):
+            raise ValueError("Use --session=<id>, --chat=<id>, --isolated or --config='{...}'")
         else:
-            command.append(arg)
-    argv[:] = command
+            break
+        argv.pop(0)
+    if named and not argv:
+        raise ValueError("A running session requires a command")
+    if saved:
+        if named:
+            raise ValueError("Choose --chat or --session, not both; --session targets a running session")
+        named = saved if argv and running(saved) else ""
     if isolated or overrides is not None:
         if named:
             raise ValueError("Launch options cannot change a running session")
         named = ""
     target = os.environ.get("A0LITE_SESSION", "") if named is None else named
-    if not target or not command:
-        os.environ.pop("A0LITE_SESSION", None)
-        chat.launch(command, isolated, overrides or {})
-
-
-@before("core.kernel.run")
-async def forward(call: Call) -> None:
-    if target and call.args[0]:
-        call.result = await send(target, " ".join(call.args[0]))
+    if target and argv:
+        call.result = send(target, " ".join(argv))
+        return
+    os.environ.pop("A0LITE_SESSION", None)
+    chat.launch(argv, isolated, overrides or {}, saved)
 
 
 @before("core.ui.write", order=-1000)  # ahead of all that reacts to output on the screen
 def capture(call: Call) -> None:
-    if (output := captured.get()) is not None:
+    if current := captured.get():
+        output, _ = current
         text = str(call.args[0] if call.args else call.kwargs.get("text", "")) + call.kwargs.get("end", "\n")
         output.append(ui.MARK.sub("", text))  # as it is, like all that is written where nobody lays it out
         call.result = None
+
+
+@before("extensions.commands.shutdown")
+def restarting(call: Call) -> None:
+    """Acknowledge the request causing exec, not other requests cut off by it."""
+    if call.args[0] and (current := captured.get()):
+        output, reply = current
+        if reply:
+            reply({"output": "".join(output), "code": 0})
 
 
 @before("extensions.input.asking")
@@ -250,12 +284,15 @@ def leave(call: Call | None = None) -> None:
 
 
 @after("core.kernel.start")
-async def serve(call: Call) -> None:
+@extensible
+async def serve(call: Call | None = None) -> None:
     """Even an in-memory conversation has a session for shell callbacks and provider headers."""
     global server
     if server:
         return
-    id = chat.meta.get("id") or chat.identifier()
+    if not chat.meta:
+        chat.new()
+    id = chat.meta["id"]
     if not listener:
         claim(id)
     server = await asyncio.start_server(answer, sock=listener, limit=LIMIT)

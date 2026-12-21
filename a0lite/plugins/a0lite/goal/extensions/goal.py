@@ -5,7 +5,7 @@ goal rests: the agent finishes it, fails it or pauses it from its own shell, or 
 """
 
 from core import config, kernel, ui
-from core.commands import command
+from core.commands import command, literal
 from core.extensions import Call, after, extensible
 
 from extensions import agent, chat, session, steer, wait
@@ -69,7 +69,7 @@ def ask() -> None:
         return ui.write(f"Goal paused after {why}. It goes on with /goal resume.")
     rounds += 1
     ui.write(ui.paint(f"Goal round {rounds}", "muted"))
-    chat.start(kernel.answer(config.prompt("goal").replace("{goal}", goal()["text"])))
+    chat.start(kernel.answer(config.prompt("goal").replace("{goal}", goal()["text"])), turn=True)
 
 
 @after("extensions.agent.turn")
@@ -108,7 +108,7 @@ def set_goal(args: str = "") -> None:
         return None
     if word not in (*RESTS, "clear"):  # a text is a new goal; it and a resumed one are worked on from now
         reset()
-        put("active", "" if word == "resume" else word)
+        put("active", "" if word == "resume" else literal(word))
     else:
         put(RESTS.get(word, ""))
     agent.note(f"/goal {word}", describe() if goal() else "Goal cleared")

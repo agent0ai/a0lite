@@ -1,7 +1,7 @@
 """`/title`: a name for the chat, kept with it and shown in the status line."""
 
 from core import ui
-from core.commands import command
+from core.commands import command, literal
 from core.extensions import Call, after
 
 from . import agent, chat
@@ -19,6 +19,7 @@ def show_title(call: Call) -> None:
 async def title(args: str) -> None:
     if not chat.meta:
         raise RuntimeError("There is no chat to name outside a session")
+    args = literal(args)
     now = chat.meta.get("title", "")
     if not args and asking():  # asked for like a model or a provider, with the current one to edit
         args = (await run(Box(now, label="Chat name", cursor=len(now))) or "").strip()

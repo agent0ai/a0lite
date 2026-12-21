@@ -248,7 +248,7 @@ class ToolsTest(unittest.IsolatedAsyncioTestCase):
         ]
         replies = [{"role": "assistant", "content": "", "tool_calls": calls}, {"role": "assistant", "content": "finished"}]
         with mock.patch.object(llm, "complete", side_effect=replies) as model:
-            task = asyncio.create_task(kernel.answer("go", strict=True))
+            task = asyncio.create_task(kernel.answer("go"))
             await asyncio.wait_for(paused.wait(), 2)
             self.assertEqual([m["content"] for m in self.agent.messages[-2:]], ["scheduled", "done"])
             self.assertEqual(model.await_count, 1)
@@ -267,18 +267,18 @@ class ToolsTest(unittest.IsolatedAsyncioTestCase):
 
         chat.new()
         self.addCleanup(chat.end)
-        with mock.patch.object(kernel, "busy", return_value=True), mock.patch.object(steer.box, "echo"):
+        with mock.patch.object(kernel, "busy", return_value=True), mock.patch.object(steer.session, "server"), mock.patch.object(steer.box, "echo"):
             for resume in ("enter", "message", "continue", "cancel"):
                 wait.wait("10")
                 joining = asyncio.create_task(self.agent.more(True))
                 await asyncio.sleep(0)
                 timer = wait.timer
-                steer.message("--queue later")
+                await steer.message("--queue later")
                 self.assertFalse(joining.done())
                 if resume == "enter":
                     steer.box.press(steer.box.Box("hello"), "enter")
                 elif resume == "message":
-                    steer.message("hello")
+                    await steer.message("hello")
                 elif resume == "continue":
                     await self.agent.go_on()
                 else:
@@ -286,7 +286,7 @@ class ToolsTest(unittest.IsolatedAsyncioTestCase):
                 joined = await asyncio.wait_for(joining, 1)
                 self.assertEqual("hello" in "".join(joined), resume in ("enter", "message"))
                 self.assertTrue(timer.cancelled())
-                self.assertEqual((wait.timer, steer.paused, steer.queued.pop()), (None, None, steer.OUTSIDE + "later"))
+                self.assertEqual((wait.timer, steer.paused, steer.queued.pop()), (None, None, "later"))
 
     async def test_stop_cancels_the_timed_pause(self):
         from core import kernel
@@ -302,7 +302,7 @@ class ToolsTest(unittest.IsolatedAsyncioTestCase):
             await self.agent.more(True)
 
         with mock.patch.object(self.agent, "work", work):
-            task = asyncio.create_task(kernel.answer("go", strict=True))
+            task = asyncio.create_task(kernel.answer("go"))
             await asyncio.wait_for(paused.wait(), 1)
             timer = wait.timer
             steer.stop()
@@ -500,17 +500,20 @@ class ToolsTest(unittest.IsolatedAsyncioTestCase):
             await progress.verbosity("loud")
         for command in (steer.stop_now, steer.pause_now):
             self.assertRaisesRegex(RuntimeError, "No message is being answered", command, "")
-        self.assertRaisesRegex(ValueError, "inside a session", steer.message, "cold")  # there is no chat
-        with mock.patch.dict(steer.chat.meta, id="x"), mock.patch.object(steer, "send", mock.AsyncMock()) as sent:
-            self.assertRaisesRegex(ValueError, "Usage", steer.message, "--queue ")
+        with self.assertRaisesRegex(ValueError, "inside a session"):
+            await steer.message("cold")
+        with mock.patch.object(steer.session, "server"), mock.patch.object(steer, "send", mock.AsyncMock()) as sent:
+            for args in ("--queue ", "--wait", "--wait --queue both", "--queue --wait both"):
+                with self.assertRaisesRegex(ValueError, "Usage"):
+                    await steer.message(args)
             with mock.patch.object(kernel, "busy", lambda: True):
-                steer.message("3 degrees")  # during an answer it joins the turn, or waits for its end
-                steer.message("--queue 1 degree")
-            self.assertEqual(steer.take(steer.waiting), [steer.OUTSIDE + "3 degrees"])
-            self.assertEqual(steer.take(steer.queued), [steer.OUTSIDE + "1 degree"])
-            steer.message("2 degrees")  # otherwise it starts one
+                await steer.message('"3 degrees"')  # during an answer it joins the turn, or waits for its end
+                await steer.message("--queue '1 degree'")
+            self.assertEqual(steer.take(steer.waiting), ["3 degrees"])
+            self.assertEqual(steer.take(steer.queued), ["1 degree"])
+            await steer.message("2 degrees")  # otherwise it starts one
             await asyncio.sleep(0)
-            sent.assert_awaited_once_with(steer.OUTSIDE + "2 degrees")
+            sent.assert_awaited_once_with("2 degrees")
 
     async def test_queued_turn_precedes_the_goal_and_interruption_stops_both(self):
         from core import kernel
@@ -598,7 +601,8 @@ class ToolsTest(unittest.IsolatedAsyncioTestCase):
             goal.set_goal("clear")
             self.assertEqual(goal.goal(), {})
             self.assertRaisesRegex(RuntimeError, "There is no goal", goal.set_goal, "pause")
-            goal.set_goal("ship it")
+            goal.set_goal('"pause"')
+            self.assertEqual(goal.goal(), {"text": "pause", "state": "active"})
             with mock.patch.object(self.agent.llm, "complete", mock.AsyncMock(side_effect=RuntimeError("no model"))):
                 with self.assertRaisesRegex(RuntimeError, "no model"):
                     await self.agent.turn("go")

@@ -1,7 +1,9 @@
 """Commands: `/name args` in the interactive session, `a0lite name args` from a shell."""
 
 import inspect
+import shlex
 from dataclasses import dataclass, field
+from functools import wraps
 from typing import Any, Callable
 
 from core.extensions import after, extensible
@@ -28,10 +30,29 @@ def command(name: str, description: str, *aliases: str, options: dict[str, str] 
 
     def register(fn: Callable[[str], Any]) -> Callable[[str], Any]:
         cmd = Command(name, description, fn, aliases, options or {})
-        after("core.commands.list_commands")(lambda call: call.result.update({name: cmd}))
+
+        @after("core.commands.list_commands")
+        @wraps(fn)
+        def add(call):
+            call.result[name] = cmd
+
         return fn
 
     return register
+
+
+def literal(text: str) -> str:
+    """Unquote one whole free-text argument, never split prose or interpret shell syntax in it."""
+    if text.startswith("-- "):
+        return text[3:]
+    if len(text) > 1 and text[0] in "\"'" and text[-1] == text[0]:
+        try:
+            words = shlex.split(text)
+        except ValueError:
+            return text
+        if len(words) == 1:
+            return words[0]
+    return text
 
 
 @extensible

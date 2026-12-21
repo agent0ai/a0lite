@@ -20,7 +20,7 @@ import types
 from dataclasses import dataclass, field
 from functools import partial, wraps
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Coroutine
 
 UNSET: Any = object()  # Call.result until the original function or an extension sets it
 
@@ -138,8 +138,8 @@ def package(name: str, folders: list[Path]) -> None:
 
 
 @extensible
-def configure(argv: list[str]) -> None:
-    """Apply launch settings before selecting plugins."""
+def configure(argv: list[str]) -> Coroutine | None:
+    """Apply launch settings or return the job that handles this invocation without plugins."""
 
 
 def modules(name: str) -> None:
@@ -150,17 +150,22 @@ def modules(name: str) -> None:
         try:
             importlib.import_module(f"{name}.{stem}")
         except Exception as e:
+            # A failed import must not leave live hooks or commands behind.
+            for registry in (_before, _after, _wrap):
+                for hooks in registry.values():
+                    hooks[:] = [(n, fn) for n, fn in hooks if getattr(fn, "__module__", None) != f"{name}.{stem}"]
             print(f"a0lite: extension {name}.{stem} failed to load: {e!r}", file=sys.stderr)
 
 
-def load(argv: list[str] | None = None) -> None:
+def load(argv: list[str] | None = None) -> Coroutine | None:
     """Import every extension module of the hierarchy once; each registers itself via @before / @after."""
     from core import paths, plugins  # here, as they are built on this module
 
     package("extensions", [root / "extensions" for root in paths.roots()])  # one namespace across all roots
     package("plugins", [])
     modules("extensions")
-    configure(argv if argv is not None else [])
+    if job := configure(argv if argv is not None else []):
+        return job
     packages = []
     plugins.loaded[:] = plugins.enabled()
     for plugin in plugins.loaded:  # one folder each: a plugin is never mixed from several roots

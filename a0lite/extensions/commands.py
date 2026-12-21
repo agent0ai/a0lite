@@ -9,7 +9,7 @@ from core import config, paths, ui
 from core.commands import command, list_commands
 from core.extensions import Call, after, extensible
 
-from . import agent, header
+from . import agent, header, session
 from . import input as box
 
 
@@ -22,6 +22,8 @@ def sort(call: Call) -> None:
 @command("help", "List commands", "?")
 def help(args: str) -> None:
     ui.write("""Launch options before the command
+  --chat=<id>                  Use the running chat or load it from disk
+  --session=<id>               Target a running session only
   --config='{"model":"..."}'   Override settings for this process
   --isolated                   Save overrides, settings and secrets in the chat""")
     for cmd in list_commands().values():
@@ -39,6 +41,7 @@ def init(args: str) -> None:
     root = Path.cwd() / ".a0lite" if args else paths.personal(*[Path.cwd()] * (not home))
     for name in ("extensions", "skills"):
         (root / name).mkdir(parents=True, exist_ok=True)
+    paths.hierarchy.cache_clear()
     if args:
         paths.set_trust(Path.cwd(), True)  # the user's own folder needs no question
     rows = [f"Directory specific configuration initialized for {Path.cwd()}.", f"Config files stored in {root}", "Current configs hierarchy:"]
@@ -73,7 +76,8 @@ atexit.register(shutdown, False)
 @extensible
 def reload(args: str) -> None:
     """Replace the process by a new one, started with these arguments: `chat.py` gives those that resume the chat."""
-    restart([args] if args else [], resume=True)
+    if args or session.server:
+        restart([args] if args else [], resume=True)
 
 
 @extensible

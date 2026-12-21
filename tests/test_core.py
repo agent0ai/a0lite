@@ -141,10 +141,17 @@ class ExtensionsTest(unittest.TestCase):
         after("core.kernel.message")(slow)
 
         async def both() -> None:
-            await asyncio.gather(kernel.answer("a"), kernel.answer("b", strict=True))  # the second waits for the first
+            await asyncio.gather(kernel.answer("a"), kernel.answer("b"))  # the second waits for the first
 
         asyncio.run(both())
         self.assertEqual(order, ["start a", "end a", "start b", "end b"])
+
+    def test_free_text_only_unquotes_a_whole_argument(self):
+        self.assertEqual(commands.literal('"a  b"'), "a  b")
+        self.assertEqual(commands.literal("'--queue a'"), "--queue a")
+        self.assertEqual(commands.literal('-- "literal"'), '"literal"')
+        for text in ("don't split", 'say "hello"', '"one" "two"', "'unterminated"):
+            self.assertEqual(commands.literal(text), text)
 
     def test_command_registers_and_resolves_aliases(self):
         commands.command("ping", "Ping", "p")(lambda args: f"pong {args}")
@@ -201,6 +208,15 @@ class HierarchyTest(unittest.TestCase):
         self.assertNotIn(self.home / ".a0lite", paths.roots(self.cwd))
         outside = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.assertEqual(paths.roots(outside), [own, paths.ROOT])
+
+    def test_changes_to_roots_and_trust_wait_for_reload(self):
+        self.cwd.mkdir(parents=True)
+        self.assertEqual(paths.roots(self.cwd), [paths.ROOT])
+        self.assertIsNone(paths.trust(self.cwd))
+        self.write(".a0lite/trust.json", f'{{"{self.cwd}":true}}')
+        paths.personal(self.cwd).mkdir(parents=True)
+        self.assertIsNone(paths.trust(self.cwd))
+        self.assertEqual(paths.roots(self.cwd), [paths.ROOT])
 
     def test_init_gives_a_directory_its_own_config_and_info_says_what_applies(self):
         self.cwd.mkdir(parents=True)

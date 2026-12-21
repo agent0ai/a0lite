@@ -10,11 +10,11 @@ import asyncio
 import shutil
 import time
 
-from core import config, ui
+from core import config, kernel, ui
 from core.commands import command
 from core.extensions import UNSET, Call, after, before, extensible
 
-from . import markdown, tools
+from . import chat, markdown, tools
 from . import input as box
 from .tools import Step
 
@@ -380,7 +380,7 @@ def end(outcome: str = "Done") -> None:
 def began(call: Call) -> None:
     global works
     works += 1
-    if works == 1:
+    if works == 1 and (chat.interactive or not kernel.busy()):  # non-interactive sessions supply their own output
         begin()
 
 

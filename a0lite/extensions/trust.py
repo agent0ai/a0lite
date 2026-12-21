@@ -10,7 +10,7 @@ from . import commands
 from . import input as box
 
 
-@before("core.kernel.run", order=1)  # behind the session that takes a command sent to it
+@before("core.kernel.run", order=1)  # before opening the chat
 async def ask(call: Call) -> None:
     """The project folders that were not decided on yet are asked about, all in one question, or named where nobody can be asked."""
     argv = call.args[0]
@@ -29,6 +29,8 @@ async def ask(call: Call) -> None:
 
 @command("trust", "Use this project's AGENTS.md, .a0lite and .agents/skills", options={"off": "Take the trust back"})
 def trust(args: str) -> None:
+    if args not in ("", "off"):
+        raise ValueError("Usage: trust [off]")
     if not (projects := paths.projects()):
         raise LookupError("No AGENTS.md, .a0lite or .agents/skills here or in a folder above")
     for project in projects:

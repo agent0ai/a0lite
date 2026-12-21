@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import sys
+from functools import cache
 from pathlib import Path
 
 from core.extensions import extensible
@@ -43,12 +44,19 @@ def projects(cwd: Path | None = None) -> list[Path]:
     ]
 
 
-def trust(project: Path) -> bool | None:
-    """Whether the user trusts what a project folder brings, None when not asked yet. `~/.a0lite/trust.json` says so by path."""
+@cache
+def decisions(home: Path) -> dict:
+    """The trust decisions this process started with."""
     try:
-        return json.loads((HOME / "trust.json").read_text(encoding="utf-8")).get(str(project))
+        known = json.loads((home / "trust.json").read_text(encoding="utf-8"))
+        return known if isinstance(known, dict) else {}
     except (OSError, ValueError):
-        return None
+        return {}
+
+
+def trust(project: Path) -> bool | None:
+    """Whether the user trusts this folder, None when not asked yet."""
+    return decisions(HOME).get(str(project))
 
 
 @extensible
@@ -61,20 +69,28 @@ def set_trust(project: Path, trusted: bool) -> None:
         known = config.read(file)
         known[str(project)] = trusted
         config.write(file, json.dumps(known, indent=2) + "\n")
+    decisions(HOME)[str(project)] = trusted
+    hierarchy.cache_clear()
 
 
 def roots(cwd: Path | None = None, *, skills: bool = False) -> list[Path]:
     """Config roots, closest first. Only skill discovery includes .agents after .a0lite at each level."""
-    cwd, home = cwd or Path.cwd(), Path.home()
+    return list(hierarchy(cwd or Path.cwd(), HOME, skills))
+
+
+@cache
+def hierarchy(cwd: Path, instance: Path, skills: bool) -> tuple[Path, ...]:
+    """Snapshot roots per instance and working directory until init or reload."""
+    home = Path.home()
     trusted = {d for d in projects(cwd) if trust(d)}
     found = []
     for d in (cwd, *cwd.parents):
         found.append(personal(d))
         if d in trusted:
-            if d / ".a0lite" != HOME:
+            if d / ".a0lite" != instance:
                 found.append(d / ".a0lite")
             if skills and d != home:
                 found.append(d / ".agents")
     if skills:
         found.append(home / ".agents")
-    return [root for root in (*found, ROOT) if root.is_dir()]
+    return tuple(root for root in (*found, ROOT) if root.is_dir())

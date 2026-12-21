@@ -7,7 +7,7 @@ import json
 import re
 
 from core import config, ui
-from core.commands import command
+from core.commands import command, literal
 from core.extensions import Call, after, before, extensible
 
 from . import agent, context, header, llm, skills
@@ -113,7 +113,7 @@ def item(call: Call) -> None:
 async def compact_now(args: str) -> None:
     if not agent.messages:
         return ui.write("Nothing to compact")
-    await compact(args)
+    await compact(literal(args))
 
 
 def tokens(text: str) -> int:

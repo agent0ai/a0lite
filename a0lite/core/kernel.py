@@ -10,8 +10,7 @@ from core.extensions import extensible
 def main() -> None:
     argv = sys.argv[1:]
     try:
-        extensions.load(argv)
-        sys.exit(asyncio.run(run(argv)))
+        sys.exit(asyncio.run(extensions.load(argv) or run(argv)))
     except (ValueError, OSError) as error:
         ui.fail(error)
         sys.exit(1)
@@ -39,16 +38,16 @@ async def session() -> None:
     """The interactive session: it starts, then every input is handled until there is no more."""
     await start()
     while (text := await ui.read()) is not None:
-        await (attempt if text.startswith("/") else answer)(text)
+        await attempt(text)
 
 
 @extensible
-async def answer(text: str, *, strict: bool = False) -> asyncio.Task:
-    """Serialize turns and return the task. Strict callers take the literal message and handle its errors."""
+async def answer(text: str) -> asyncio.Task:
+    """Serialize literal messages. The returned task carries the answer or its exception."""
     global turn
     while busy():
         await asyncio.wait([turn])
-    turn = task = asyncio.create_task(message(text) if strict else attempt(text))
+    turn = task = asyncio.create_task(message(text))
     await answered()
     return task
 
@@ -88,7 +87,9 @@ async def handle(text: str) -> None:
     if text.startswith("/"):
         await commands.run(text)
     else:
-        await message(text)
+        task = await answer(text)
+        if task.done() and not task.cancelled():
+            task.result()
 
 
 @extensible

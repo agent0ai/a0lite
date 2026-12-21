@@ -756,8 +756,13 @@ def read_on(call: Call) -> None:
 
     What is shown around it is from when the answer began, and is asked for again at the end.
     """
+    def finished(turn):
+        if not turn.cancelled() and (error := turn.exception()):
+            ui.fail(error)
+        refresh()
+
     if boxes:
-        kernel.turn.add_done_callback(lambda turn: refresh())
+        kernel.turn.add_done_callback(finished)
         call.result = None
 
 
