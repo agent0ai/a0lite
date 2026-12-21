@@ -30,7 +30,7 @@ TIMES = {  # seconds until control goes back: without any output, without new ou
     "run": (30, 30, 240, 2),
     "wait": (120, 60, 600, 2),
 }
-TIMEOUT_HINT = "Same session, omit command. Wait by default, background=true to notify on completion, reset=true to kill session."
+TIMEOUT_HINT = config.prompt("terminal-timeout")
 SHOWN = 100  # characters of a command in the list of sessions, where no window cuts it
 HEAD = "#   BG  Time      Command"  # of that list
 GRACE = 1  # seconds a background command is followed, so one that ends or fails at once is answered at once
