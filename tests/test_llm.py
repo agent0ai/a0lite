@@ -756,7 +756,7 @@ for i in range(5):
         self.assertEqual(asyncio.run(both()), (3, 1, "pong x False\n"))
         self.assertFalse(session.running("nobody"))
 
-    def test_cache_hits_are_counted_of_what_the_provider_had_seen_before(self):
+    def test_cache_hits_use_all_prompt_tokens(self):
         import extensions.statusline as statusline
         import extensions.cache as cache
         import extensions.agent as agent
@@ -771,16 +771,19 @@ for i in range(5):
             cache.count(None)
             return statusline.items()["cache"].text
 
-        self.assertEqual(request(1000, 0), "")  # the first request: nothing was there to be cached
-        self.assertEqual(request(1500, 1000), "↺ 100%")  # all 1000 sent before; the reply and what is new are no miss
-        self.assertEqual(request(2000, 0), "↺ 40%")  # a miss: 1000 of 1000 + 1500
-        self.assertEqual(request(2100, None), "↺ 40%")  # a provider that does not say
-        self.assertEqual(compact.report()[-2:], ["Last request    0% 0 of 1.5K", "Conversation   40% 1.0K of 2.5K"])
+        self.assertEqual(request(1000, 0), "↺ 0.0%")
+        self.assertEqual(request(1500, 1000), "↺ 66.7%")
+        self.assertEqual(request(2100, None), "↺ 66.7%")  # no cache usage reported
+        self.assertEqual(compact.report()[-3:], [
+            "Prompt cache hits:",
+            "Last request   66.7% 1.0K of 1.5K",
+            "Conversation   40.0% 1.0K of 2.5K",
+        ])
         self.assertIn("cache", statusline.arranged()[1])  # counted, and shown only once the user turns it on
         with mock.patch.object(statusline, "items", wraps=statusline.items) as items:
             box.refresh()
             items.assert_called_once()
-        self.assertNotIn("↺ 40%", "".join(box.above(box.Box())))
+        self.assertNotIn("↺ 66.7%", "".join(box.above(box.Box())))
         self.assertRegex(box.above(box.Box())[0], r"^\S+m/\x1b\[39;2m\S+/work\x1b\[22m  \S+m⊞\x1b\[39;2m 0\x1b\[22m$")  # the status line: an item's mark stands out
         agent.restart([])
         self.assertEqual(statusline.items()["cache"].text, "")
