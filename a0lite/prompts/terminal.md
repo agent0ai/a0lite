@@ -1,1 +1,1 @@
-Persistent bash in cwd, session 0. Batch steps. Run independent jobs in separate sessions. Pass only session to wait. reset replaces shell
+Persistent Bash, session 0 by default. command runs a script or types into a running program (^C interrupt, ^D EOF). Different sessions run in parallel. background returns early with initial output, or reads new output without a command. Pass session alone to wait, {} for any. reset replaces the shell

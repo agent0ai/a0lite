@@ -1,6 +1,6 @@
 """`/goal`: an objective the agent keeps working on.
 
-While the goal is active the agent is asked again after every turn, with `prompts/goal.md`, until the
+While the goal is active the agent is asked again after each turn without pending work, with `prompts/goal.md`, until the
 goal rests: the agent finishes it, fails it or pauses it from its own shell, or the user does.
 """
 
@@ -10,7 +10,7 @@ from core import config, kernel, ui
 from core.commands import command, literal
 from core.extensions import Call, after, extensible
 
-from extensions import agent, chat, session, steer, wait
+from extensions import agent, background, chat, session, steer, wait
 from extensions import input as box
 from extensions.statusline import Item
 
@@ -80,12 +80,13 @@ def ask() -> None:
 
 @after("extensions.agent.turn")
 def watch(call: Call) -> None:
-    """A turn that is interrupted or fails pauses the goal: it would fail the same way. One that ends well is followed by the next round."""
+    """A turn that is interrupted or fails pauses the goal: it would fail the same way. Background results wake the agent themselves."""
     if goal().get("state") != "active":
         return
     if call.exception:
         return put("paused")
-    ask()
+    if not background.pending():
+        ask()
 
 
 @after("extensions.progress.line")

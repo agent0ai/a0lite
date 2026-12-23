@@ -1,1 +1,1 @@
-[Running in background. Output arrives automatically. If blocked, call with session={session} only.]
+[Session {session} running in background. Continue other work or reply without tool calls. You'll get the result on completion. Don't poll.]

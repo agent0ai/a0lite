@@ -37,6 +37,12 @@ class Model(BaseHTTPRequestHandler):
             command = 'for i in {1..100}; do test -f "$HOME/steered" && break; sleep .05; done; ' + command
         call = {"index": 0, "id": "c1", "function": {"name": "terminal", "arguments": json.dumps({"command": command})}}
         deltas = [{"content": body["model"] + ": " + last["content"].strip()}] if last["role"] == "tool" else [{"content": "On it."}, {"tool_calls": [call]}]
+        if last["content"] == "dispatch":
+            call["function"]["arguments"] = json.dumps({"command": "sleep 0.6; echo receipt", "background": True})
+        if last["content"].startswith("[Busy:"):
+            deltas = [{"content": "Submitted"}]
+        if last["content"].endswith("has finished\nreceipt"):
+            deltas = [{"content": "Delivered"}]
         if last["content"] in ("first", "second", "third"):
             prompts = ",".join(m["content"] for m in body["messages"] if m["role"] == "user")
             deltas = [{"content": prompts + ": ok"}]
@@ -107,6 +113,25 @@ class AcpTest(unittest.TestCase):
             self.assertEqual(child.stdout.read(), "first,second: ok\n")
             listing = self.client("resume").communicate(timeout=5)[0]
             self.assertRegex(listing, chat + r" +\d+s +second")
+
+    def test_background_result_before_one_shot_and_pipe_exit(self):
+        probe = self.config.parent / "extensions" / "preview.py"
+        probe.parent.mkdir()
+        probe.write_text("from extensions import terminal\nterminal.GRACE = 0.05\n")
+        plain = self.client("message", "--wait", "dispatch")
+        self.assertEqual(plain.communicate(timeout=8)[0], "Delivered\n")
+        pipe = self.client("pipe")
+        out = pipe.communicate('{"message":"dispatch"}\n', timeout=8)[0]
+        events = [json.loads(line) for line in out.splitlines()]
+        self.assertEqual([e["assistant"] for e in events if "assistant" in e], ["On it.", "Submitted", "Delivered"])
+        self.assertEqual(events[-1], {"done": True})
+
+        acp = self.client()
+        session = self.ask(acp, "session/new", cwd=str(self.home), mcpServers=[])["result"]["sessionId"]
+        prompt = self.send(acp, "session/prompt", sessionId=session, prompt=[{"type": "text", "text": "dispatch"}])
+        answer, updates = self.answer(acp, prompt)
+        self.assertEqual(answer["result"]["stopReason"], "end_turn")
+        self.assertEqual(updates[-1]["update"]["content"]["text"], "Delivered")
 
     def test_idle_pipe_finishes_a_socket_turn_with_stdin_open(self):
         agent = self.client("pipe")

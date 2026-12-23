@@ -1,1 +1,1 @@
-Pass only this session to wait for completion without polling, or background=true for notification.
+[Session {session} automatically backgrounded after {minutes:g} minutes of waiting. Continue other work or reply without tool calls. You'll get the result on completion. Don't poll. Pass session={session} alone to wait up to {next:g} minutes.]

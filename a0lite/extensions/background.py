@@ -1,55 +1,88 @@
 """Background terminals: the agent is told when one ends, and the status line counts the terminal sessions that run."""
 
 import asyncio
+import time
 
-from core import kernel, ui
-from core.extensions import Call, after
+from core import config, kernel, ui
+from core.extensions import Call, after, extensible
 
 from . import input as box
-from . import agent, chat, terminal
+from . import agent, chat, terminal, wait
 from .statusline import Item
 
+REMINDER = config.prompt("terminal-reminder")
+HOUR = 3600
+GROUP = 5  # seconds after the last completion while another one can still join it
+remind_at = 0.0
 watch: asyncio.Task | None = None  # set while background sessions are waited for between turns
 
 
-async def ended() -> list[str]:
-    """A message for the agent from every background session that ended: that it did, and its output as a call would
-    have returned it."""
-    texts = []
-    for number, shell in list(terminal.shells.items()):
+@extensible
+def pending() -> bool:
+    """A background terminal still owes the agent a result."""
+    return any(shell.background for shell in terminal.shells.values())
+
+
+def ended() -> list[str] | None:
+    """Group nearby completions. Leave results in their shells until delivery, so an explicit wait can take one."""
+    jobs = [(n, shell) for n, shell in terminal.shells.items() if shell.background and not shell.turn.locked()]
+    done = []
+    for number, shell in jobs:
         shell.absorb()
-        if shell.background and (not shell.busy or shell.exited() is not None):
-            async with shell.turn:
-                if shell.background:  # not handed over by a call meanwhile
-                    shell.background = False
-                    texts.append(f"[system] Background session {number} has finished\n{(await terminal.follow(shell, 'run')).text}")
+        if not shell.busy or shell.exited() is not None:
+            done.append((number, shell))
+    if done and len(done) < len(jobs) and time.monotonic() - max(shell.last for _, shell in done) < GROUP:
+        return None  # a result is already due; no idle reminder
+    texts = []
+    for number, shell in done:
+        result = terminal.collect(shell, number, "run", time.monotonic())
+        texts.append(f"[system] Background session {number} has finished\n{result.text}")
     return texts
 
 
 @after("extensions.agent.more")
-async def join(call: Call) -> None:
+def join(call: Call) -> None:
     """During a turn the messages join it behind a step, like what the user sends meanwhile."""
-    call.result += await ended()
+    if texts := ended():
+        call.result.append("\n\n".join(texts))
 
 
-async def wake() -> None:
+async def wake() -> asyncio.Task | None:
     """Between turns: when a background session ends, the agent is told and goes on; the screen says why, the first line."""
-    while any(shell.background for shell in terminal.shells.values()):
+    answer = None
+    while pending():
         await asyncio.sleep(0.5)
         await agent.ready()
-        if texts := await ended():
-            for text in texts:
-                ui.write(ui.paint(text.partition("\n")[0], "muted"))
-            box.refresh()
-            await kernel.answer("\n\n".join(texts))
+        texts = ended()
+        if texts == [] and pending() and not wait.timer and time.monotonic() >= remind_at:
+            texts = [REMINDER]
+        if texts:
+            if chat.interactive:
+                for text in texts:
+                    ui.write(ui.paint(text.partition("\n")[0], "muted"))
+                box.refresh()
+            answer = await kernel.answer("\n\n".join(texts))
+    return answer
+
+
+@after("core.kernel.answer")
+async def finish(call: Call) -> None:
+    """Blocking callers need the last answer, not the one announcing a wait. Live readers keep control."""
+    if call.exception or not watch or watch is asyncio.current_task() or not pending():
+        return
+    turn = call.result
+    if turn.done() and not turn.cancelled() and not turn.exception():
+        call.result = await asyncio.shield(watch) or turn
 
 
 @after("extensions.agent.turn")
 def waited(call: Call) -> None:
     """A turn that leaves background sessions running has them watched."""
-    global watch
-    if (not watch or watch.done()) and any(shell.background for shell in terminal.shells.values()):
-        watch = chat.start(wake())
+    global watch, remind_at
+    if pending():
+        remind_at = time.monotonic() + HOUR
+        if not watch or watch.done():
+            watch = chat.start(wake(), turn=True)
 
 
 @after("extensions.statusline.items", order=-2)

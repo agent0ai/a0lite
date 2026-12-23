@@ -11,4 +11,4 @@ Go on working toward this goal. It is the user's objective: keep all of it, and 
 - If you need a decision, or something only the user can give, run `$A0LITE goal pause` and ask for it.
 - To pause before checking again, run `$A0LITE wait <minutes>`. You resume automatically.
 
-Until one of these, you are asked again after every turn. A turn without a tool call counts as no progress.
+While terminals run in the background, do other work now or reply without tool calls to wait for results. Otherwise the goal continues after each turn and a turn without tools counts as no progress.
