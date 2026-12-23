@@ -243,6 +243,21 @@ class LlmTest(unittest.TestCase):
         self.assertEqual(retry["tools"], tools)
         self.assertEqual(retry["messages"][1]["reasoning"], "why")
 
+    def test_chat_streams_text_blocks_and_keeps_thinking_in_the_transcript(self):
+        llm = self.llm
+        thinking = {"type": "thinking", "thinking": [{"type": "text", "text": "why"}]}
+
+        async def events(provider, path, body):
+            for content in ([thinking], [thinking, {"type": "text", "text": " Hi"}], "!"):
+                yield {"choices": [{"delta": {"content": content}}]}
+
+        self.enterContext(mock.patch.object(llm, "events", events))
+        shown = []
+        reply = asyncio.run(llm.chat_completions(llm.Provider("local", "u", ""), "m", [], shown.append, None))
+        self.assertEqual(shown, ["Hi", "!"])
+        self.assertEqual(reply["content"], "Hi!")
+        self.assertEqual(reply["_extras"], {"llm.reasoning": "whywhy"})
+
     def test_chat_replays_the_original_reasoning_only_to_its_source(self):
         llm = self.llm
         provider = llm.Provider("local", "u", "")

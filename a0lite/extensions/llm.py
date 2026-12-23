@@ -265,6 +265,10 @@ async def chat_events(provider: Provider, messages: list[dict], body: dict, rout
             return
 
 
+def block_text(blocks: list[dict]) -> str:
+    return "".join(block["text"] for block in blocks if block.get("type") == "text")
+
+
 async def chat_completions(provider: Provider, model: str, messages: list[dict], on_text, tools) -> dict:
     """`POST /chat/completions`, streamed."""
     usage.clear()
@@ -275,6 +279,7 @@ async def chat_completions(provider: Provider, model: str, messages: list[dict],
     route = hashlib.sha256(json.dumps([provider.name, provider.url, model]).encode()).hexdigest()
     reply, reasoning = {"role": "assistant", "content": ""}, ""
     details, opaque, field = [], "", ""
+    thinking = ""
     async for event in chat_events(provider, messages, body, route):
         if error := event.get("error"):
             kind = Unavailable if isinstance(error, dict) and passing(error.get("code")) else RuntimeError
@@ -283,6 +288,11 @@ async def chat_completions(provider: Provider, model: str, messages: list[dict],
         for choice in event.get("choices", []):
             delta = choice.get("delta") or {}
             text = delta.get("content") or ""
+            if isinstance(text, list):
+                for block in text:
+                    if block.get("type") == "thinking":
+                        thinking += block_text(block["thinking"])
+                text = block_text(text)
             for name in TEXT_FIELDS:
                 if isinstance(delta.get(name), str) and delta[name]:
                     field = field or name
@@ -306,6 +316,7 @@ async def chat_completions(provider: Provider, model: str, messages: list[dict],
                 call["id"] = piece.get("id") or call["id"] or f"call_{len(calls)}"
                 call["function"]["name"] += function.get("name") or ""
                 call["function"]["arguments"] += function.get("arguments") or ""
+    thought(reply, thinking)
     if details or opaque or field:
         kept = (field, None)  # reuse the untrimmed text kept for the transcript
         if details:
