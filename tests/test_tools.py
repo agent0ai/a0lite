@@ -163,6 +163,39 @@ class ToolsTest(unittest.IsolatedAsyncioTestCase):
         run = lambda path: self.tools.run({"function": {"name": "write", "arguments": json.dumps({"path": path})}})
         self.assertEqual((await run("/"), await run("/tmp")), ("Error: write may not go there", "wrote /tmp"))
 
+    async def test_busy_sessions_only_on_the_outgoing_request(self):
+        from extensions import llm
+
+        terminal = self.terminal
+        sent = []
+
+        @extensions.before("extensions.llm.complete", order=1)
+        def capture(call):
+            sent.append(call.args[0])
+            call.result = {"content": "ok"}
+
+        messages = self.agent.messages
+        messages.append({"role": "user", "content": "go"})
+        await llm.complete(messages)
+        self.assertIs(sent[-1], messages)
+        with mock.patch.object(terminal, "GRACE", 0.05):
+            await terminal.terminal(command="sleep 60", background=True)
+        shell = terminal.shells[0]
+        shell.command = "python one.py --key private"
+        await llm.complete(messages)
+        self.assertEqual(sent[-1][-1]["content"], "[Busy: 0 bg python; wait via terminal({\"session\":0})]")
+        self.assertEqual(len(messages), 1)
+        with mock.patch.dict(terminal.shells, {2: mock.Mock(command="python two.py", background=False, exited=lambda: None)}):
+            await llm.complete(messages)
+            self.assertEqual(sent[-1][1:], [{"role": "user", "content": "[Busy: 0 bg python one.py, 2 fg python two.py]"}])
+            shell.command = "python two.py private"
+            self.assertIn("$A0LITE terminals", terminal.snapshot())
+            self.assertNotIn("private", terminal.snapshot())
+        async with shell.turn:
+            shell.raw = "Continue?"
+            terminal.running()
+            self.assertEqual(shell.raw, "Continue?")
+
     async def test_terminal_keeps_its_session_and_hands_control_back(self):
         async def run(**arguments) -> str:
             result = await self.terminal.terminal(**arguments)
@@ -180,10 +213,10 @@ class ToolsTest(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(asked.startswith("Continue? \n[It seems to wait"), asked)
             self.assertIn("still running", await run(command="echo other"))
             self.assertEqual(await run(input="yes"), "got yes")
-            self.assertIn("No output for 1s. Same session, omit command. Wait by default", await run(command="sleep 1.5; echo late"))
-            self.assertEqual(await run(), "late")
+            self.assertIn("No output for 1s. Pass only this session to wait for completion", await run(command="sleep 1.5; echo late"))
+            self.assertEqual(await run(), "late\n[Finished]")
             self.assertEqual(await run(), "[Nothing is running in this session.]")
-            self.assertIn("early\n[No new output for 1s. Same session", await run(command="echo early; sleep 1.5; echo late; false", session=3))
+            self.assertIn("early\n[No new output for 1s. Pass only this session to wait for completion", await run(command="echo early; sleep 1.5; echo late; false", session=3))
             await asyncio.sleep(0.6)
             self.assertEqual(await run(session=3), "late\n[exit code 1]")  # ended between calls, its output is still handed over
         self.assertIn("exited with code 3", await run(command="exit 3"))
@@ -219,11 +252,44 @@ class ToolsTest(unittest.IsolatedAsyncioTestCase):
             await run(command="read -p 'Ready? ' answer || false")
             self.assertEqual((await run(input=r"\u0004")).text, "[exit code 1]")
 
+    async def test_interrupt_stops_only_the_command_and_keeps_the_shell(self):
+        run = self.terminal.terminal
+        with mock.patch.dict(self.terminal.TIMES, run=(1, 1, 2, 0.1)):
+            await run(session=3, command="X=kept; bash -c 'trap \"exit 7\" INT; read -p \"Ready? \" answer'")
+            self.assertFalse((await run(session=3, interrupt=True, reset=True)).ok)
+            self.assertEqual((await run(session=3, interrupt=True)).text, "[exit code 7]")
+            self.assertEqual(await run(session=3, interrupt="true"), "[Nothing is running in this session.]")
+            self.assertEqual((await run(session=3, command="echo $X", interrupt="false")).text, "kept")
+        self.assertEqual(self.tools.title("terminal", {"interrupt": True, "session": 3}), "Interrupt session 3")
+
+    async def test_enter_waits_and_f2_backgrounds_the_command(self):
+        from core import kernel
+        from extensions import background, chat, steer
+
+        run = self.terminal.terminal
+        turn = asyncio.create_task(run(command="echo early; sleep 1; echo late", session=5))
+        with mock.patch.object(kernel, "turn", turn), mock.patch.object(self.terminal, "GRACE", 0.1):
+            steer.box.press(steer.box.Box("question"), "enter")
+            await asyncio.sleep(0.3)
+            self.assertEqual(steer.waiting, ["question"])
+            self.assertFalse(turn.done())
+            self.assertFalse(self.terminal.shells[5].background)
+            with mock.patch.object(steer.box, "echo"), mock.patch.object(kernel, "answer", return_value=turn) as answer:
+                steer.box.press(steer.box.Box(""), "f2")
+                await asyncio.gather(*chat.tasks)
+                answer.assert_awaited_once_with("question")
+            self.assertEqual(steer.waiting, [])
+            self.assertFalse(steer.sending_now)
+            self.assertIn("Running in background", turn.result().text)
+            await asyncio.sleep(1)
+            self.assertEqual(await background.ended(), ["[system] Background session 5 has finished\nearly\nlate"])
+            self.assertEqual(await background.ended(), [])
+
     async def test_terminal_wait_overrides_timeouts_for_one_call(self):
         run = self.terminal.terminal
         self.assertIn("Still running after 1s", (await run(command="sleep 1.4; echo late", wait=-1)).text)
         with mock.patch.dict(self.terminal.TIMES, run=(0.1, 0.1, 0.2, 0.1), wait=(0.1, 0.1, 0.2, 0.1)):
-            self.assertEqual((await run(wait=1)).text, "late")
+            self.assertEqual((await run(wait=1)).text, "late\n[Finished]")
             self.assertEqual((await run(command="sleep 0.3; echo done", wait=1)).text, "done")
             self.assertIn("No output for 0.1s", (await run(command="sleep 1", wait=0)).text)
             self.assertIn("No output for 0.1s", (await run(wait="0")).text)
@@ -349,13 +415,13 @@ class ToolsTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await run(command="echo quick", background=True), ("quick", True))  # ended at once: answered at once
             self.assertEqual((await background.ended(), shown()), ([], ""))
             started = await run(command="sleep 0.5; echo done; false", session=5, background=True)
-            self.assertEqual((started, shown()), (("[Running in the background. A message comes when it ends.]", None), "❯ 1"))
+            self.assertEqual((started, shown()), (("[Running in background. Output arrives automatically. If blocked, call with session=5 only.]", None), "❯ 1"))
             await asyncio.sleep(0.6)
             self.assertEqual(await background.ended(), ["[system] Background session 5 has finished\ndone\n[exit code 1]"])
             wrote.assert_not_called()  # during a turn the screen stays quiet
             self.assertEqual((await background.ended(), shown()), ([], ""))  # told once
             await run(command="sleep 0.5; echo read", session=6, background=True)
-            self.assertEqual(await run(session=6), ("read", True))  # a call that waited for it got the output: no message
+            self.assertEqual(await run(session=6), ("read\n[Finished]", True))  # a call that waited for it got the output: no message
             self.assertEqual(await background.ended(), [])
             with mock.patch.object(background.kernel, "answer", mock.AsyncMock()) as answered, mock.patch.object(background.box, "refresh"):
                 await run(command="sleep 0.4; echo bye", session=7, background=True)
@@ -365,9 +431,9 @@ class ToolsTest(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("[system] Background session 7 has finished", wrote.call_args.args[0])  # between turns the first line says why the agent goes on
             with mock.patch.dict(self.terminal.TIMES, run=(0.3, 1, 2, 1), wait=(1, 1, 0.1, 1)):
                 await run(command="sleep 5", session=9)
-                self.assertIn("Still running after 0.1s. Same session", (await run(session=9))[0])
-                self.assertIn("background=true to notify on completion, reset=true to kill session", (await run(command="sleep 1.5; echo moved\necho more", session=8))[0])
-            self.assertEqual(await run(session=8, background=True), ("[Running in the background. A message comes when it ends.]", None))  # one that runs is moved
+                self.assertIn("Still running after 0.1s. Pass only this session to wait for completion", (await run(session=9))[0])
+                self.assertIn("or background=true for notification.", (await run(command="sleep 1.5; echo moved\necho more", session=8))[0])
+            self.assertEqual(await run(session=8, background=True), ("[Running in background. Output arrives automatically. If blocked, call with session=8 only.]", None))  # one that runs is moved
             self.assertRegex("\n".join(self.terminal.listing()), r"^#   BG  Time      Command\n8   Y   \ds        sleep 1.5; echo moved echo more\n9   N   \ds        sleep 5$")
             with mock.patch.object(self.terminal, "SHOWN", 7), mock.patch.object(self.terminal.ui, "paint", lambda text, color, bold=False: f"<{color}{'!' * bold}>{text}"):
                 self.assertTrue(self.terminal.listing()[1].endswith(" sleep 1…"))

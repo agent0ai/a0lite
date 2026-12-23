@@ -16,6 +16,7 @@ from . import input as box
 
 waiting: list[str] = []  # join the turn behind its next tool calls
 queued: list[str] = []  # sent when the turn is done
+sending_now = False  # F2 is interrupting the turn, not stopping its commands
 paused: asyncio.Event | None = None  # set when a turn that is asked to pause may go on
 LISTS = (("Sent after next tool call (F2 send immediately, F3 edit):", waiting), ("Queued messages (F4 send now, F5 edit):", queued))
 
@@ -54,9 +55,14 @@ def join(call: Call) -> None:
 @extensible
 async def send(text: str, interrupt: bool = False) -> None:
     """Have a message answered. Only an explicit send-now interrupts another answer."""
+    global sending_now
     if interrupt and kernel.busy():
-        kernel.turn.cancel()
-        await asyncio.wait([kernel.turn])
+        sending_now = True
+        try:
+            kernel.turn.cancel()
+            await asyncio.wait([kernel.turn])
+        finally:
+            sending_now = False
     box.echo(text)
     turn = await kernel.answer(text)  # a message beginning with / is still text
     if turn.done() and not turn.cancelled() and (error := turn.exception()):

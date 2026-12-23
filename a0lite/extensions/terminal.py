@@ -19,18 +19,21 @@ from pathlib import Path
 
 from core import config, ui
 from core.commands import command
-from core.extensions import Call, after, extensible
+from core.extensions import Call, after, before, extensible
 
-from . import agent, session, tools
+from . import agent, session, steer, tools
 from . import input as box
 from .progress import WIDE, span
 from .tools import Result, shorten, tool
 
 TIMES = {  # seconds until control goes back: without any output, without new output, in total, quiet at a question
-    "run": (30, 30, 240, 2),
-    "wait": (120, 60, 600, 2),
+    "run": (60, 60, 240, 2),
+    "wait": (300, 120, 600, 2),
 }
+BUSY_HINT = config.prompt("terminal-busy")
+JOIN_HINT = config.prompt("terminal-join")
 TIMEOUT_HINT = config.prompt("terminal-timeout")
+BACKGROUND_HINT = config.prompt("terminal-background")
 SHOWN = 100  # characters of a command in the list of sessions, where no window cuts it
 HEAD = "#   BG  Time      Command"  # of that list
 GRACE = 1  # seconds a background command is followed, so one that ends or fails at once is answered at once
@@ -174,7 +177,9 @@ async def follow(shell: Shell, mode: str, wait: int | None = None) -> Result:
         tail = clean(shell.pending)
         asks = DIALOG.search(tail.strip() or shell.text.strip().rpartition("\n")[2])
         if not shell.busy:
-            note = "" if shell.status == "0" else f"[exit code {shell.status}]"
+            note = "[Finished]" if mode == "wait" else ""
+            if shell.status != "0":
+                note = f"[exit code {shell.status}]"
         elif (code := shell.exited()) is not None:
             note = f"[The shell exited with code {code}. The next command starts a new one.]"
         elif now - start >= total:
@@ -198,10 +203,11 @@ PARAMETERS = {
     "properties": {
         "command": {"type": "string"},
         "input": {"type": "string"},
+        "interrupt": {"type": "boolean", "description": "Send Ctrl+C"},
         "reset": {"type": "boolean"},
         "session": {"type": "integer"},
-        "wait": {"type": "integer", "description": "seconds to wait. 0 adaptive - preferred"},
-        "background": {"type": "boolean"},
+        "wait": {"type": "integer", "description": "Max seconds, not a sleep. Omit normally; allow enough for slow jobs"},
+        "background": {"type": "boolean", "description": "Notify even after replying. Example: command=\"make\", background=true. No shell &"},
     },
 }
 
@@ -225,7 +231,11 @@ def colored(text: str) -> str:
 def title(call: Call) -> None:
     name, args = call.args
     if name == "terminal" and not args.get("command") and not args.get("input"):
-        action = "Reset" if args.get("reset") else "Background" if args.get("background") else "Waiting for"
+        action = "Background" if args.get("background") else "Waiting for"
+        if str(args.get("interrupt")).lower() == "true":
+            action = "Interrupt"
+        elif args.get("reset"):
+            action = "Reset"
         call.result = f"{action} session {args.get('session', 0)}"
 
 
@@ -238,13 +248,16 @@ def syntax(call: Call) -> None:
 
 
 @tool("terminal", config.prompt("terminal"), PARAMETERS)
-async def terminal(command: str = "", input: str = "", reset: bool = False, session: int = 0, background: bool = False, wait: int | None = None) -> str | Result:
+async def terminal(command: str = "", input: str = "", reset: bool = False, session: int = 0, background: bool = False, wait: int | None = None, interrupt: bool = False) -> str | Result:
     session = int(str(session))
     if wait is not None:
         wait = int(str(wait))
         wait = max(1, wait) if wait else None
     reset = str(reset).lower() == "true"
     background = str(background).lower() == "true"
+    interrupt = str(interrupt).lower() == "true"
+    if interrupt and (command or input or reset):
+        return Result("[Use interrupt without command, input or reset.]", False)
     shell = shells.get(session)
     if shell and (reset or shell.exited() is not None):
         shell.close()
@@ -252,15 +265,17 @@ async def terminal(command: str = "", input: str = "", reset: bool = False, sess
     if not shell:
         shell = shells[session] = create_shell()
     async with shell.turn:
-        return await call(shell, command, input, reset, background, wait)
+        return await call(shell, command, input, reset, background, wait, session, interrupt)
 
 
-async def call(shell: Shell, command: str, input: str, reset: bool, background: bool = False, wait: int | None = None) -> str | Result:
+async def call(shell: Shell, command: str, input: str, reset: bool, background: bool = False, wait: int | None = None, session: int = 0, interrupt: bool = False) -> str | Result:
     """One call in a shell that no other call is using."""
     if not shell.started:
         await follow(shell, "run")  # until its first prompt
         shell.started = True
     shell.absorb()  # a command left running may have ended since
+    if interrupt and shell.busy:
+        input = "\x03"
     if shell.busy and input:  # what runs is answered, whatever else the call names
         command = ""
     if command and shell.busy:
@@ -272,15 +287,18 @@ async def call(shell: Shell, command: str, input: str, reset: bool, background: 
     elif not shell.busy and not (shell.text + shell.pending).strip():  # output of a command that ended between calls is still handed over
         return "[The session was reset.]" if reset else "[Nothing is running in this session.]"
     if not shell.busy and (command or input):  # it starts now
-        shell.busy, shell.command, shell.since = True, command or input, time.monotonic()
+        shell.busy, shell.command, shell.since = True, command, time.monotonic()
     shell.background = shell.background or background and shell.busy
     try:
         if background:  # its output stays in the shell, for the message that comes when it ends
             return await asyncio.wait_for(follow(shell, "run"), GRACE)
         return await follow(shell, "run" if command or input else "wait", wait)
     except TimeoutError:
-        return Result("[Running in the background. A message comes when it ends.]", None)
-    except asyncio.CancelledError:  # the user interrupted the turn: Ctrl+C for what runs, and its output so far is kept
+        return Result(BACKGROUND_HINT.format(session=session), None)
+    except asyncio.CancelledError:
+        if steer.sending_now:  # F2 leaves the command and its output for background delivery
+            shell.background = True
+            return Result(BACKGROUND_HINT.format(session=session), None)
         shell.send("\x03")
         shell.absorb()
         text, shell.text, shell.pending = (shell.text + clean(shell.pending)).strip("\n"), "", ""
@@ -293,8 +311,52 @@ async def call(shell: Shell, command: str, input: str, reset: bool, background: 
 def running() -> dict[int, Shell]:
     """The sessions in which a command runs, by number."""
     for shell in shells.values():
-        shell.absorb()  # one that ended since it was last looked at no longer runs
+        if not shell.turn.locked():  # leave fresh output for follow to recognize questions
+            shell.absorb()
     return {number: shell for number, shell in sorted(shells.items()) if shell.started and shell.busy and shell.exited() is None}
+
+
+def label(command: str, expand: bool = False) -> str:
+    """Show the executable, never arbitrary arguments. For collisions allow script names and known subcommands."""
+    words = command.split(maxsplit=2)
+    if not words or not re.fullmatch(r"(?:\./)?[a-zA-Z][\w.-]{0,23}|\$A0LITE", words[0], re.ASCII):
+        return ""
+    name = words[0]
+    if expand and len(words) > 1:
+        prefix = f"{name} {words[1]}"
+        if len(prefix) <= 36 and re.fullmatch(
+            r"(?:python3?|node|bash|sh) (?:\./)?[\w.-]+\.(?:py|js|mjs|sh)"
+            r"|(?:git|npm|cargo|go|uv) (?:build|test|run|install|fetch|pull|push|clone|status|check|sync)", prefix, re.ASCII
+        ):
+            return prefix
+    return name
+
+
+@extensible
+def snapshot() -> str:
+    active = running()
+    if not active:
+        return ""
+    names = [label(shell.command) for shell in active.values()]
+    jobs, labels = [], []
+    for (number, shell), name in zip(active.items(), names):
+        if names.count(name) > 1:
+            name = label(shell.command, expand=True)
+        labels.append(name)
+        jobs.append(f"{number} {'bg' if shell.background else 'fg'} {name}".rstrip())
+    hint = BUSY_HINT if "" in labels or len(set(labels)) < len(labels) else ""
+    if not hint and len(active) == 1:
+        session, job = next(iter(active.items()))
+        if job.background:
+            hint = JOIN_HINT.format(session=session)
+    return "[Busy: " + ", ".join(jobs) + hint + "]"
+
+
+@before("extensions.llm.complete")
+def inform(call: Call) -> None:
+    """Once per decision, not per tool result or in saved history."""
+    if call.args and call.args[0] is agent.messages and (text := snapshot()):
+        call.args = ([*agent.messages, {"role": "user", "content": text}], *call.args[1:])
 
 
 @extensible
