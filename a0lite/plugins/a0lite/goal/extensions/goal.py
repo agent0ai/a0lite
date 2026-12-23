@@ -4,6 +4,8 @@ While the goal is active the agent is asked again after every turn, with `prompt
 goal rests: the agent finishes it, fails it or pauses it from its own shell, or the user does.
 """
 
+import time
+
 from core import config, kernel, ui
 from core.commands import command, literal
 from core.extensions import Call, after, extensible
@@ -30,7 +32,7 @@ idle = 0  # of the last rounds, those answered without a tool call
 
 
 def goal() -> dict:
-    """The goal of the chat as `{"text": ..., "state": ...}`, empty without one."""
+    """The goal of the chat, empty without one."""
     return chat.meta.get("goal", {})
 
 
@@ -50,7 +52,11 @@ def reset() -> None:
 @extensible
 def put(state: str, text: str = "") -> None:
     """Give the goal a state; "" takes the goal away. It is kept with the chat."""
-    current = {"text": text} if text else goal()
+    current = {"text": text} if text else goal().copy()
+    if state == "active" and "started" not in current:
+        current["started"] = time.time() - current.pop("elapsed", 0)
+    elif state != "active" and "started" in current:
+        current["elapsed"] = max(0, time.time() - current.pop("started"))
     chat.update("goal", dict(current, state=state) if state else None)
     box.refresh()
 
@@ -82,11 +88,18 @@ def watch(call: Call) -> None:
     ask()
 
 
+@after("extensions.progress.line")
+def duration(call: Call) -> None:
+    started = goal().get("started")
+    if started is not None and not call.exception:
+        call.result += " " + ui.paint("◎" + chat.age(max(0, time.time() - started)), "muted")
+
+
 @after("extensions.statusline.items", order=1)  # behind the title
 def show(call: Call) -> None:
     text, state = goal().get("text", ""), goal().get("state", "")
     short = " ".join(text.split())[:30] + "…" * (len(text) > 30)
-    call.result["goal"] = Item(text and f"◎ {short}" + f" ({state})" * (state != "active"), "Goal")
+    call.result["goal"] = Item(text and f"◎{state.capitalize()}: {short}", "Goal")
 
 
 @command("goal", "Keep the agent working on a goal: goal <text>", options=OPTIONS)

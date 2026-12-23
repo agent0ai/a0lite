@@ -91,11 +91,11 @@ The plugins A0 Lite ships with, under the author `a0lite`: features that work li
 
 ### Goal (`goal/extensions/goal.py`)
 
-- A chat has at most one goal, kept in its `meta` as `goal`: `{"text": ..., "state": ...}`, saved and resumed with the chat. The state is `active`, `paused`, `finished` or `failed`; `goal()` returns it, empty without one, and `put(state, text)` saves it through `chat.update`. Omit the text to keep the goal.
+- A chat has at most one goal, kept in its `meta` as `goal`: `text`, `state` and a timer (`started` while active, `elapsed` seconds at rest), saved and resumed with the chat. The state is `active`, `paused`, `finished` or `failed`; `goal()` returns it, empty without one, and `put(state, text)` saves it through `chat.update`. Omit the text to keep the goal.
 - `goal <text>` sets a goal and makes it active. Quote reserved words or use `goal -- <text>` to make them literal. `goal pause`, `finish` and `fail` let it rest in that state (`RESTS`), `goal resume` makes it active again, `goal clear` takes it away, `goal edit` puts `/goal <text>` into the session's input box to be changed, `goal limit <rounds>` saves `goal.limit` to the config, and `goal` alone writes the goal and its state. `OPTIONS` names these words for the command's menu. A whole argument that is one of these words (`WORDS`) is the word; anything else is the text of a new goal. Without a goal the words raise. The agent rests its own goal from its shell with the same command.
 - While the goal is active, `ask()` has the agent answer `config.prompt("goal")`, its `{goal}` replaced by the text, after every turn that ends: a round, written as `Goal round 3`. It asks nothing while a message is being answered, a wait runs, or messages of `steer.py` wait or are queued, which come first. The goal prompt uses `$A0LITE wait <minutes>` to pause within the same round, not to end the turn.
 - The goal is paused, with a line saying why, after `limit()` rounds in a row (`LIMIT`, 50, or `goal.limit` in the config) and after `STALLED` (2) rounds in a row that were answered without a tool call. A turn that is interrupted or fails pauses it too (`@after` of `agent.turn`). Setting or resuming a goal resets both counters.
-- It adds the item `goal`, `◎ <start of the text>` with the state in brackets unless it is active, to the status line (`extensions.statusline.items`).
+- It adds the item `goal`, `◎<State>: <start of the text>` (e.g. `◎Active: Fix the tests`), to the status line (`extensions.statusline.items`). While active it appends only the duration (`◎1h 35m`) to `extensions.progress.line`, counting across rounds but not time at rest.
 
 ### Transcript (`transcript/extensions/transcript.py`)
 

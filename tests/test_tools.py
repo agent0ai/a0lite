@@ -651,24 +651,39 @@ class ToolsTest(unittest.IsolatedAsyncioTestCase):
         self.assertRegex(show.call_args.args[0], r"^\nUser \d{4}-\d\d-\d\d \d\d:\d\d:\d\d\nmore$")  # with the time it was kept
         agent.messages.clear()
 
+    @mock.patch("sys.stdout.isatty", lambda: False)
     async def test_goal_is_set_rested_and_cleared_by_one_command(self):
-        import extensions.chat as chat
+        from extensions import chat, progress, statusline
         import plugins.a0lite.goal.extensions.goal as goal
 
         chat.new()
+        clock = self.enterContext(mock.patch.object(goal, "time")).time
+        clock.return_value = 1000
         asked = []
         with mock.patch.object(goal, "ask", lambda: asked.append(goal.goal().get("state"))):
             goal.set_goal("pause the old cron job")  # more than the word: a text
-            self.assertEqual(goal.goal(), {"text": "pause the old cron job", "state": "active"})
+            self.assertEqual(goal.goal(), {"text": "pause the old cron job", "state": "active", "started": 1000})
+            self.assertEqual(statusline.items()["goal"].text, "◎Active: pause the old cron job")
+            clock.return_value += 5700
+            progress.begin()
+            progress.state("Thinking")
+            progress.count({"prompt_tokens": 2300, "completion_tokens": 40})
+            self.assertRegex(progress.rows()[-1], r" ↻1 ↑2\.3K ↓40 ◎1h 35m$")
             goal.set_goal("finish")
             self.assertEqual(goal.describe(), "Goal finished: pause the old cron job")
+            self.assertEqual(statusline.items()["goal"].text, "◎Finished: pause the old cron job")
+            self.assertNotIn("◎", progress.line("Thinking"))
+            clock.return_value += 3600
             goal.set_goal("resume")
             self.assertEqual(goal.goal()["state"], "active")
+            self.assertRegex(progress.line("Working"), r" ◎1h 35m$")
             goal.set_goal("clear")
             self.assertEqual(goal.goal(), {})
+            self.assertEqual(statusline.items()["goal"].text, "")
+            progress.end()
             self.assertRaisesRegex(RuntimeError, "There is no goal", goal.set_goal, "pause")
             goal.set_goal('"pause"')
-            self.assertEqual(goal.goal(), {"text": "pause", "state": "active"})
+            self.assertEqual(goal.goal(), {"text": "pause", "state": "active", "started": clock.return_value})
             with mock.patch.object(self.agent.llm, "complete", mock.AsyncMock(side_effect=RuntimeError("no model"))):
                 with self.assertRaisesRegex(RuntimeError, "no model"):
                     await self.agent.turn("go")
