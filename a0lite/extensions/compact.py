@@ -10,7 +10,7 @@ from core import config, ui
 from core.commands import command, literal
 from core.extensions import Call, after, before, extensible
 
-from . import agent, context, header, llm, skills
+from . import agent, chat, context, header, llm, skills
 from . import input as box
 from .statusline import Item
 
@@ -25,9 +25,17 @@ def limits() -> dict[str, int]:
 
 
 @extensible
+def archive() -> str:
+    """Where to look up earlier messages when `agent.restart` archives the current log."""
+    if not chat.saved or not (chat.folder() / "messages.jsonl").is_file():
+        return ""
+    return "\n\n" + config.prompt("compaction-archive").replace("{chat_folder}", str(chat.folder()))
+
+
+@extensible
 def prompt() -> str:
-    """What the model is asked to get a summary: `prompts/compaction.md` of the closest config root."""
-    return config.prompt("compaction")
+    """The request for a handoff, including what will remain searchable."""
+    return config.prompt("compaction") + archive()
 
 
 @extensible
@@ -48,7 +56,7 @@ def size() -> int:
 def summary(text: str) -> str:
     """What takes the place of the conversation: the model's summary inside `prompts/compaction-summary.md`.
     Extensions add what the model has to know besides."""
-    return config.prompt("compaction-summary").replace("{summary}", text)
+    return config.prompt("compaction-summary").replace("{summary}", text) + archive()
 
 
 @extensible
@@ -84,7 +92,7 @@ async def grown(call: Call) -> None:
 
     Behind a step that called tools the model was at work: `prompts/compaction-continue.md` joins the turn and tells it to go on."""
     if size() >= limits()["compact"]:
-        await compact()
+        await compact(config.prompt("compaction-midturn" if call.args[0] else "compaction-replied"))
         call.result += [config.prompt("compaction-continue")] * call.args[0]
 
 

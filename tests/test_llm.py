@@ -820,6 +820,14 @@ for i in range(5):
         self.assertEqual(pack(["aaaa", "bbbbbbbb", "cc"], 10), [["aaaa", "cc"], ["bbbbbbbb"]])  # a short one fills the gap
         self.assertEqual(pack(["aaaaaaaaaaaaaa", "bb"], 10), [["aaaaaaaaaaaaaa"], ["bb"]])  # too wide: its own row, which the box cuts
 
+    def test_automatic_compaction_distinguishes_tool_results_from_an_answer(self):
+        from extensions import agent, compact
+
+        with mock.patch.object(compact, "size", return_value=150_000), mock.patch.object(compact, "compact", mock.AsyncMock()) as ask:
+            asyncio.run(agent.more(True))
+            asyncio.run(agent.more(False))
+        self.assertEqual(ask.await_args_list, [mock.call(config.prompt("compaction-midturn")), mock.call(config.prompt("compaction-replied"))])
+
     def test_compaction_counts_tokens_and_starts_the_conversation_over(self):
         import extensions.agent as agent
         import extensions.chat as chat
@@ -831,7 +839,9 @@ for i in range(5):
         compact.show_context("10 200k")
         self.assertRaisesRegex(ValueError, "the smaller first", compact.show_context, "200k 10")
         chat.new()
+        self.assertNotIn(".jsonl", compact.prompt())
         chat.save()
+        self.assertTrue(compact.summary("handoff").endswith("handoff"))
         agent.keep({"role": "system", "content": "s" * 400})
         agent.keep({"role": "user", "content": "u" * 400})
         self.assertEqual(compact.size(), compact.estimate(agent.messages))
@@ -857,7 +867,12 @@ for i in range(5):
         extensions.after("extensions.agent.count")(lambda call: told.append(call.args[0]))
         extensions.after("extensions.agent.work")(lambda call: told.append(call.exception))
         llm.usage = {"prompt_tokens": 7}
-        async def summary(*args):
+        location = str(chat.folder() / "messages.<n>.jsonl")
+
+        async def summary(messages, on_text):
+            self.assertIn(location, messages[-1]["content"])
+            self.assertTrue(messages[-1]["content"].endswith("keep the results"))
+
             async def replace():
                 chat.change()
 
@@ -866,10 +881,13 @@ for i in range(5):
             return {"content": "the summary"}
 
         with mock.patch.object(llm, "complete", summary):
-            asyncio.run(compact.compact())
+            asyncio.run(compact.compact("keep the results"))
         self.assertEqual(told, ["began", "Compacting", {"prompt_tokens": 7}, None])
         self.assertEqual([message["role"] for message in agent.messages], ["system", "user"])
-        self.assertTrue(agent.messages[1]["content"].endswith("the summary"))
+        handoff = agent.messages[1]["content"]
+        self.assertIn("the summary", handoff)
+        self.assertIn(location, handoff)
+        self.assertEqual(chat.lines(log)[1]["content"], handoff)
         self.assertRegex("".join(written[-2:]), r"^Context compacted \d+ to \d+ tokens\n✔ Done .* ↻1 ↑7 ↓0$")  # with the line of a response
 
 
