@@ -1,16 +1,18 @@
 """The status line: short items above the input box, and `/statusline` to choose and order them."""
 
+import asyncio
 from dataclasses import dataclass, field
 
 from core import config, ui
 from core.commands import command
 from core.extensions import Call, after, before, extensible
 
+from . import chat
 from . import input as box
 
 LINE = ""  # stands for the line in the dialog: what is under it is not shown
 draft: list[str] | None = None  # the dialog's rows while it is open: the status shows them as they would be saved
-bar: list[str] = []  # the texts drawn, in order, as the last `input.refresh` found them
+bar: list[str] = []  # the visible texts in order
 
 
 @dataclass
@@ -60,12 +62,29 @@ def pack(texts: list[str], width: int) -> list[list[str]]:
     return packed
 
 
-@before("extensions.input.refresh")
-def ask(call: Call) -> None:
-    """The items are asked for when the box is refreshed, not with every key."""
+def visible() -> list[str]:
     available = items()
     on, _ = arranged(available)
-    bar[:] = [available[name].text for name in on if available[name].text]
+    return [available[name].text for name in on if available[name].text]
+
+
+@before("extensions.input.refresh")
+def ask(call: Call) -> None:
+    bar[:] = visible()
+
+
+@after("core.kernel.start")
+def start(call: Call) -> None:
+    if box.on_terminal():
+        chat.start(poll())
+
+
+async def poll() -> None:
+    while True:
+        await asyncio.sleep(1)
+        if box.boxes and (texts := visible()) != bar:
+            bar[:] = texts
+            box.draw(box.boxes[-1])
 
 
 @extensible
