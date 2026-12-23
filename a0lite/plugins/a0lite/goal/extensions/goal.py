@@ -99,7 +99,7 @@ def duration(call: Call) -> None:
 def show(call: Call) -> None:
     text, state = goal().get("text", ""), goal().get("state", "")
     short = " ".join(text.split())[:30] + "…" * (len(text) > 30)
-    call.result["goal"] = Item(text and f"◎{state.capitalize()}: {short}", "Goal")
+    call.result["goal"] = Item(text and f"◎ {state.capitalize()}: {short}", "Goal")
 
 
 @command("goal", "Keep the agent working on a goal: goal <text>", options=OPTIONS)

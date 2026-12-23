@@ -663,7 +663,7 @@ class ToolsTest(unittest.IsolatedAsyncioTestCase):
         with mock.patch.object(goal, "ask", lambda: asked.append(goal.goal().get("state"))):
             goal.set_goal("pause the old cron job")  # more than the word: a text
             self.assertEqual(goal.goal(), {"text": "pause the old cron job", "state": "active", "started": 1000})
-            self.assertEqual(statusline.items()["goal"].text, "◎Active: pause the old cron job")
+            self.assertEqual(statusline.items()["goal"].text, "◎ Active: pause the old cron job")
             clock.return_value += 5700
             progress.begin()
             progress.state("Thinking")
@@ -671,7 +671,7 @@ class ToolsTest(unittest.IsolatedAsyncioTestCase):
             self.assertRegex(progress.rows()[-1], r" ↻1 ↑2\.3K ↓40 ◎1h 35m$")
             goal.set_goal("finish")
             self.assertEqual(goal.describe(), "Goal finished: pause the old cron job")
-            self.assertEqual(statusline.items()["goal"].text, "◎Finished: pause the old cron job")
+            self.assertEqual(statusline.items()["goal"].text, "◎ Finished: pause the old cron job")
             self.assertNotIn("◎", progress.line("Thinking"))
             clock.return_value += 3600
             goal.set_goal("resume")
