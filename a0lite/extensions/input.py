@@ -75,6 +75,7 @@ KEYS = {
     "\x1b[27;5;8~": "ctrl+backspace",
     "\x1b[127;5u": "ctrl+backspace",
     "\x1b[3;5~": "ctrl+delete",
+    "\x0b": "ctrl+k",
     "\x1b[1~": "home",
     "\x1b[4~": "end",
 }
@@ -311,6 +312,7 @@ DELETES = {  # key -> the stretch it removes when nothing is selected
     "delete": lambda box: (box.cursor, box.cursor + 1),
     "ctrl+backspace": lambda box: (word_start(box), box.cursor),
     "ctrl+delete": lambda box: (box.cursor, word_end(box)),
+    "ctrl+k": lambda box: (box.cursor, max(box.cursor + 1, MOVES["end"](box))),
 }
 
 

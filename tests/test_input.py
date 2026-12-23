@@ -49,6 +49,14 @@ class InputTest(unittest.TestCase):
         self.assertEqual(typed("ab", "<shift+left>", "<backspace>").text, "a")
         self.assertEqual(typed("a\tb\r\nc").text, "a    b\nc")
 
+    def test_ctrl_k_deletes_to_line_end_then_joins_lines(self):
+        box = typed("abc\ndef", "<ctrl+up>", "<right>", "<ctrl+k>")
+        self.assertEqual(box.text, "a\ndef")
+        press(box, "ctrl+k")
+        self.assertEqual(box.text, "adef")
+        press(box, "undo")
+        self.assertEqual(box.text, "a\ndef")
+
     def test_enter_submits_and_cancel_clears_then_ends(self):
         self.assertFalse(typed("  ", "<enter>").done)
         box = typed("hi", "<newline>", "there", "<enter>")
