@@ -7,8 +7,6 @@ from pathlib import Path
 from core import config, paths, plugins
 from core.extensions import Call, after, before, extensible
 
-from . import agent
-
 
 @dataclass
 class Skill:

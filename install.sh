@@ -21,6 +21,7 @@ else
     curl -LsSf "$REPO/archive/refs/tags/v$A0LITE_VERSION.tar.gz" | tar -xzf - --strip-components=1 -C "$NEW" || { echo "Could not download A0 Lite from $REPO" >&2; exit 1; }
 fi
 [ -f "$NEW/a0lite/core/kernel.py" ] || { echo "Could not get A0 Lite from $REPO" >&2; exit 1; }
+rm -rf "$NEW/.github" "$NEW/tests"
 [ ! -d "$APP/.venv" ] || mv "$APP/.venv" "$NEW/.venv"  # the virtual environment stays, uv brings it up to date
 rm -rf "$APP" && mv "$NEW" "$APP"
 

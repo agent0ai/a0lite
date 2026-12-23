@@ -250,13 +250,16 @@ class LlmTest(unittest.TestCase):
         async def events(provider, path, body):
             for content in ([thinking], [thinking, {"type": "text", "text": " Hi"}], "!"):
                 yield {"choices": [{"delta": {"content": content}}]}
+            yield {"choices": [{"delta": extra}]}
 
         self.enterContext(mock.patch.object(llm, "events", events))
-        shown = []
-        reply = asyncio.run(llm.chat_completions(llm.Provider("local", "u", ""), "m", [], shown.append, None))
-        self.assertEqual(shown, ["Hi", "!"])
-        self.assertEqual(reply["content"], "Hi!")
-        self.assertEqual(reply["_extras"], {"llm.reasoning": "whywhy"})
+        for extra in ({}, {"reasoning_opaque": "sig"}, {"reasoning": " more"}):
+            shown = []
+            reply = asyncio.run(llm.chat_completions(llm.Provider("local", "u", ""), "m", [], shown.append, None))
+            self.assertEqual(shown, ["Hi", "!"])
+            self.assertEqual(reply["content"], "Hi!")
+            self.assertEqual(reply["_extras"]["llm.reasoning"], "whywhy" + extra.get("reasoning", ""))
+            self.assertEqual(reply["_extras"].get("llm.replay"), next(iter(extra.items()), None))
 
     def test_chat_replays_the_original_reasoning_only_to_its_source(self):
         llm = self.llm

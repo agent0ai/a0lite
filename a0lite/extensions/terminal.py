@@ -82,7 +82,7 @@ class Shell:
         self.prompt = re.compile(re.escape(marker) + r"(\d+)\]$")
         with tempfile.NamedTemporaryFile(prefix="a0lite-", suffix=".sh", delete=False) as script:
             self.script = Path(script.name)
-        self.raw = self.pending = self.text = ""  # output: not looked at yet, the unfinished last line, for the model
+        self.pending = self.text = ""  # unfinished last line and complete lines for the model
         self.busy, self.status, self.code = True, "0", None  # the first prompt ends the start
         self.turn = asyncio.Lock()  # calls to one shell take turns, in the order they came
         self.started = False  # whether its first prompt was waited for
@@ -114,9 +114,16 @@ class Shell:
         except OSError:
             data = b""
         self.last = time.monotonic()
-        self.raw += self.decode(data)
         if not data:  # the shell and all that it started are gone
             self.loop.remove_reader(self.master)
+            return
+        lines, newline, self.pending = (self.pending + self.decode(data)).rpartition("\n")
+        if newline:
+            self.text = shorten(self.text + clean(lines) + newline)
+        if found := self.prompt.search(self.pending):
+            self.busy, self.status, self.pending = False, found[1], self.pending[: found.start()]
+        if len(self.pending) > tools.LIMIT:
+            self.pending = shorten(self.pending)  # keep the tail, where a prompt may have begun
 
     def run(self, command: str) -> None:
         self.script.write_text(command + "\n", encoding="utf-8")
@@ -124,17 +131,6 @@ class Shell:
 
     def send(self, text: str) -> None:
         os.write(self.master, text.encode())
-
-    def absorb(self) -> None:
-        """Take in what arrived: whole lines are kept for the model."""
-        came, self.raw = self.raw, ""
-        *lines, self.pending = (self.pending + came).split("\n")
-        self.text = shorten(self.text + "".join(clean(line) + "\n" for line in lines))
-        tail = clean(self.pending)
-        if found := self.prompt.search(tail):
-            self.busy, self.status, self.pending = False, found[1], tail[: found.start()]
-        if len(self.pending) > tools.LIMIT:
-            self.pending = shorten(self.pending)  # keep the tail, where a prompt may have begun
 
     def exited(self) -> int | None:
         """The exit code of the shell once it is gone."""
@@ -171,7 +167,6 @@ def create_shell() -> Shell:
 
 def collect(shell: Shell, session: int, mode: str, start: float) -> Result | None:
     """Take output only when ready to hand it over, so waiting for any leaves the others untouched."""
-    shell.absorb()
     tail = clean(shell.pending)
     now = time.monotonic()
     elapsed = now - start
@@ -318,7 +313,6 @@ async def call(shell: Shell, session: int, command: str, background: bool) -> st
         shell.started = True
     if shell.busy:
         shell.receive()  # take a prompt that arrived before the event loop dispatched the reader
-    shell.absorb()
     if shell.command and (not shell.busy or shell.exited() is not None):
         result = await follow(shell, session, "wait")
         if command:
@@ -327,7 +321,7 @@ async def call(shell: Shell, session: int, command: str, background: bool) -> st
     if command:
         if shell.busy:
             shell.send(keystrokes(command))
-        elif command in ("^C", "^D", r"\n", "\n", "\r") or ESCAPED.match(command) or command.startswith("\x1b") or CODES.match(command):
+        elif command in ("^C", "^D", r"\n", "\n", "\r") or ESCAPED.match(command) or CODES.match(command):
             return "[Nothing is running in this session.]"
         else:
             shell.run(command)
@@ -347,7 +341,6 @@ async def call(shell: Shell, session: int, command: str, background: bool) -> st
             shell.background = True
             return Result(BACKGROUND_HINT.format(session=session), None)
         shell.send("\x03")
-        shell.absorb()
         text, shell.text, shell.pending = (shell.text + clean(shell.pending)).strip("\n"), "", ""
         raise asyncio.CancelledError(*[text] * bool(text)) from None
 
@@ -355,9 +348,6 @@ async def call(shell: Shell, session: int, command: str, background: bool) -> st
 @extensible
 def running() -> dict[int, Shell]:
     """The sessions in which a command runs, by number."""
-    for shell in shells.values():
-        if not shell.turn.locked():  # leave fresh output for follow to recognize questions
-            shell.absorb()
     return {number: shell for number, shell in sorted(shells.items()) if shell.started and shell.busy and shell.exited() is None}
 
 

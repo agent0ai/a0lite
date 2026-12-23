@@ -294,6 +294,13 @@ def reloading(call: Call) -> None:
 
 
 @extensible
+async def final(turn: asyncio.Task) -> asyncio.Task:
+    """Wait for a live session's answer on behalf of a blocking caller."""
+    await asyncio.wait([turn])
+    return turn
+
+
+@extensible
 async def prompt(text: str) -> None:
     """Return this turn's final answer to a waiting caller, or stream it to the session."""
     idle()
@@ -303,7 +310,7 @@ async def prompt(text: str) -> None:
     output = session.waiting()
     turn = await kernel.answer(text)
     if output is not None and not turn.done():
-        await asyncio.wait([turn])
+        turn = await final(turn)
     if not turn.done():  # a live reader owns streaming and interruption
         return
     if turn.cancelled():

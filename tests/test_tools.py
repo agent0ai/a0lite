@@ -192,9 +192,9 @@ class ToolsTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(terminal.snapshot(), "[Busy: 0 bg python two.py, 2 fg python two.py]")
             self.assertNotIn("private", terminal.snapshot())
         async with shell.turn:
-            shell.raw = "Continue?"
+            shell.pending = "Continue?"
             terminal.running()
-            self.assertEqual(shell.raw, "Continue?")
+            self.assertEqual(shell.pending, "Continue?")
 
     async def test_terminal_keeps_its_session_and_hands_control_back(self):
         async def run(**arguments) -> str:
@@ -229,7 +229,14 @@ class ToolsTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await run(command="echo $X", session=1), "[no output]")
         self.assertEqual(await run(command="echo $X"), "[no output]")
         self.assertEqual(await run(reset=True), "[The session was reset.]")
-        long = await run(command="printf '%030000d' 0; false")
+        with mock.patch.object(self.terminal, "GRACE", 0):
+            await run(command="printf '%0200000d' 0; false", background=True)
+        shell = self.terminal.shells[0]
+        async with asyncio.timeout(2):
+            while shell.busy:
+                await asyncio.sleep(0.01)
+        self.assertLess(len(shell.pending), 2 * self.tools.LIMIT)
+        long = await run(session=0)
         self.assertIn("output shortened", long)
         self.assertTrue(long.endswith("[exit code 1]"))
         self.assertEqual(await run(command="echo ready"), "ready")

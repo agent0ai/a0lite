@@ -126,6 +126,12 @@ class AcpTest(unittest.TestCase):
         self.assertEqual([e["assistant"] for e in events if "assistant" in e], ["On it.", "Submitted", "Delivered"])
         self.assertEqual(events[-1], {"done": True})
 
+        live = self.client("pipe")
+        chat = json.loads(live.stdout.readline())["session"]
+        caller = self.client("--chat=" + chat, "message", "--wait", "dispatch")
+        self.assertEqual(caller.communicate(timeout=8)[0], "Delivered\n")
+        self.assertEqual(live.wait(5), 0)
+
         acp = self.client()
         session = self.ask(acp, "session/new", cwd=str(self.home), mcpServers=[])["result"]["sessionId"]
         prompt = self.send(acp, "session/prompt", sessionId=session, prompt=[{"type": "text", "text": "dispatch"}])

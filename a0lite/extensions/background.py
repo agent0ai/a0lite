@@ -26,11 +26,7 @@ def pending() -> bool:
 def ended() -> list[str] | None:
     """Group nearby completions. Leave results in their shells until delivery, so an explicit wait can take one."""
     jobs = [(n, shell) for n, shell in terminal.shells.items() if shell.background and not shell.turn.locked()]
-    done = []
-    for number, shell in jobs:
-        shell.absorb()
-        if not shell.busy or shell.exited() is not None:
-            done.append((number, shell))
+    done = [(n, shell) for n, shell in jobs if not shell.busy or shell.exited() is not None]
     if done and len(done) < len(jobs) and time.monotonic() - max(shell.last for _, shell in done) < GROUP:
         return None  # a result is already due; no idle reminder
     texts = []
@@ -62,10 +58,12 @@ async def wake() -> asyncio.Task | None:
                     ui.write(ui.paint(text.partition("\n")[0], "muted"))
                 box.refresh()
             answer = await kernel.answer("\n\n".join(texts))
+            await agent.ready()  # a live reader returns before the follow-up can start more jobs
     return answer
 
 
 @after("core.kernel.answer")
+@after("extensions.agent.final")
 async def finish(call: Call) -> None:
     """Blocking callers need the last answer, not the one announcing a wait. Live readers keep control."""
     if call.exception or not watch or watch is asyncio.current_task() or not pending():

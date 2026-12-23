@@ -279,7 +279,7 @@ async def chat_completions(provider: Provider, model: str, messages: list[dict],
     route = hashlib.sha256(json.dumps([provider.name, provider.url, model]).encode()).hexdigest()
     reply, reasoning = {"role": "assistant", "content": ""}, ""
     details, opaque, field = [], "", ""
-    thinking = ""
+    transcript = ""
     async for event in chat_events(provider, messages, body, route):
         if error := event.get("error"):
             kind = Unavailable if isinstance(error, dict) and passing(error.get("code")) else RuntimeError
@@ -291,12 +291,13 @@ async def chat_completions(provider: Provider, model: str, messages: list[dict],
             if isinstance(text, list):
                 for block in text:
                     if block.get("type") == "thinking":
-                        thinking += block_text(block["thinking"])
+                        transcript += block_text(block["thinking"])
                 text = block_text(text)
             for name in TEXT_FIELDS:
                 if isinstance(delta.get(name), str) and delta[name]:
                     field = field or name
                     reasoning += delta[name]
+                    transcript += delta[name]
                     break
             for piece in delta.get("reasoning_details") or []:
                 if isinstance(piece, dict) and piece:
@@ -316,17 +317,17 @@ async def chat_completions(provider: Provider, model: str, messages: list[dict],
                 call["id"] = piece.get("id") or call["id"] or f"call_{len(calls)}"
                 call["function"]["name"] += function.get("name") or ""
                 call["function"]["arguments"] += function.get("arguments") or ""
-    thought(reply, thinking)
     if details or opaque or field:
-        kept = (field, None)  # reuse the untrimmed text kept for the transcript
+        kept = (field, None if transcript == reasoning else reasoning)  # never replay nested thinking
         if details:
             kept = ("reasoning_details", details)
         elif opaque:
             kept = ("reasoning_opaque", opaque)
         reply["_extras"] = {"llm.route": route, "llm.replay": kept}
         if reasoning:
-            reply["_extras"]["llm.reasoning"] = reasoning
-    return reply
+            reply["_extras"]["llm.reasoning"] = transcript
+            return reply
+    return thought(reply, transcript)
 
 
 @extensible
