@@ -290,7 +290,7 @@ class ToolsTest(unittest.IsolatedAsyncioTestCase):
                 answer.assert_awaited_once_with("question")
             self.assertEqual(steer.waiting, [])
             self.assertFalse(steer.sending_now)
-            self.assertIn("Session 5 running in background", turn.result().text)
+            self.assertIn(self.terminal.BACKGROUND_HINT.format(session=5), turn.result().text)
             await asyncio.sleep(1)
             self.assertEqual(background.ended(), ["[system] Background session 5 has finished\nearly\nlate"])
             self.assertEqual(background.ended(), [])
@@ -337,7 +337,7 @@ class ToolsTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await run(session=0)).text, "done\n[Finished]")
             self.assertEqual(background.ended(), [])
             with mock.patch.object(t, "BACKGROUND_ON_SILENCE", True):
-                self.assertIn("running in background", (await run(command="sleep 5")).text)
+                self.assertIn(t.BACKGROUND_HINT.format(session=0), (await run(command="sleep 5")).text)
                 self.assertFalse(t.shells[0].waited)
 
     async def test_wait_any_backgrounds_all_expired_jobs_and_keeps_unclaimed_exit_status(self):
@@ -537,7 +537,8 @@ class ToolsTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await run(command="echo quick", background=True), ("quick", True))  # ended at once: answered at once
             self.assertEqual((background.ended(), shown()), ([], ""))
             preview, ok = await run(command="echo first; sleep 0.4; echo middle; sleep 1.2; echo done; false", session=5, background=True)
-            self.assertTrue(preview.startswith("first\n[Session 5 running in background"))
+            self.assertTrue(preview.startswith("first\n[Session 5 running."))
+            self.assertIn("session=5 and background=true", preview)
             self.assertEqual((ok, shown()), (None, "❯ 1"))
             await asyncio.sleep(0.4)
             sample, ok = await run(session=5, background=True)
@@ -559,7 +560,7 @@ class ToolsTest(unittest.IsolatedAsyncioTestCase):
             with mock.patch.object(self.terminal, "SILENCE", 0.3):
                 await run(command="sleep 5", session=9)
                 self.assertIn("not backgrounded", (await run(command="sleep 1.5; echo moved\necho more", session=8))[0])
-                self.assertIn("running in background", (await run(session=8, background=True))[0])
+                self.assertIn(self.terminal.BACKGROUND_HINT.format(session=8), (await run(session=8, background=True))[0])
             self.assertRegex("\n".join(self.terminal.listing()), r"^#   BG  Time      Command\n8   Y   \ds        sleep 1.5; echo moved echo more\n9   N   \ds        sleep 5$")
             with mock.patch.object(self.terminal, "SHOWN", 7), mock.patch.object(self.terminal.ui, "paint", lambda text, color, bold=False: f"<{color}{'!' * bold}>{text}"):
                 self.assertTrue(self.terminal.listing()[1].endswith(" sleep 1…"))

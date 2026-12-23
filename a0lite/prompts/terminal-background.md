@@ -1,1 +1,1 @@
-[Session {session} running in background. Continue other work or reply without tool calls. You'll get the result on completion. Don't poll.]
+[Session {session} running. Run new commands in another session or reply without tools. Don't poll for completion. For live output, pass session={session} and background=true without a command. Repeat if needed; session alone waits for completion, not output.]
