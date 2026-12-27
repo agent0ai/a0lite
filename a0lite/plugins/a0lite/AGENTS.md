@@ -12,7 +12,7 @@ The plugins A0 Lite ships with, under the author `a0lite`: features that work li
 | `pipe` | `pipe.py` | One steerable turn over JSON lines and provider/model discovery |
 | `anthropic` | `anthropic.py` | Claude as a provider: the Messages API of Anthropic |
 | `bedrock` | `bedrock.py` | Amazon Bedrock Runtime over Chat Completions |
-| `codex` | `codex.py`, `_ws.py` | A ChatGPT subscription as a provider: the sign-in, its tokens, the Responses API of Codex |
+| `codex` | `codex.py` | A ChatGPT subscription: sign-in, tokens, model discovery and Codex request settings |
 | `gemini` | `gemini.py` | Gemini as a provider: the Gemini API of Google |
 | `goal` | `goal.py`, and `prompts/goal.md` | `/goal`: an objective the agent is asked about after every turn until it rests |
 | `transcript` | `transcript.py` | `/transcript`: the whole conversation with tool calls and results |
@@ -85,12 +85,7 @@ The plugins A0 Lite ships with, under the author `a0lite`: features that work li
 - Tokens: `CODEX_ACCESS_TOKEN` and `CODEX_REFRESH_TOKEN` in the isolated chat’s or global root’s `.env`, written by `grant(values)` with `config.set_env`. They are read from the files on every request, not from the environment, so a token another session renewed is the one used.
 - `sign` (`@before` of `llm.auth`) puts the access token, its account id and `session-id` (the chat id or `a0lite` without a chat) in the headers for either transport. An access token that runs out within a minute is renewed first. Without tokens, or when renewing is refused, the request fails with `SIGN_IN`.
 - Models come from `GET /models?client_version=<VERSION>`, by `slug`.
-- `responses` streams `/responses` with `store: false`. System messages join in one leading `developer` input so the prompt can be cached across turns. An explicit `body.instructions` replaces that message. GPT-6.2 and later place this field after the cacheable input.
-- `events` tries an uncompressed WebSocket (`_ws.py`) for direct requests without custom headers or input overrides. Keep one connection for the same provider, endpoint and authentication headers until `chat.end`. On unchanged settings and a strict extension of the last completed input plus the replayable reply, send `previous_response_id` and only the new items. Other requests use the full input. Keep all history locally; never persist the connection or id.
-- Fall back to the full HTTP POST on a refused upgrade, lost connection or missing response id before output. Retry upgrades after five minutes. A broken stream after output or a transient HTTP status in a WebSocket error raises `llm.Unavailable`: use normal retries, not image removal. Never replay a partial stream at the transport layer.
-- An error in the stream (an `error` event or a failed response) raises its message. One that names a busy backend (`BUSY`: `server_error`, `server_is_overloaded`, `service_unavailable_error`) raises `llm.Unavailable`, so the request is retried only before any reply text arrives; any other is a `RuntimeError`.
-- `items` converts the remaining messages to `input_text`, `output_text` and `input_image` parts, calls to `function_call` and results to `function_call_output`. Tools go flat, without the `function` level. They default to `strict: false` so Codex can omit optional arguments. The provider's `body` is merged last. A tool call that starts to arrive is told to `llm.calling()`.
-- Reasoning: since nothing is stored at the backend, the reasoning of a reply comes back encrypted (`include: ["reasoning.encrypted_content"]`) and is sent again ahead of that reply's tool calls. It is kept with the reply, as `codex.reasoning` in the message's `_extras`, so it is saved and resumed with the chat, and any other provider gets the message without it. A summary of it is asked for (`reasoning: {summary: "auto"}`, which a `reasoning` of the provider's `body` adds to) and kept as `llm.reasoning`, to be read.
+- `responses` calls [the shared Responses stream](../../extensions/AGENTS.md#responses-responsespy-_wspy) with `stream: true`, the Codex WebSocket beta header and `reasoning.summary: auto` by default. Keep encrypted reasoning under `codex.reasoning` so saved subscription chats resume unchanged. Never use subscription headers or reasoning for OpenAI API keys.
 
 ### Goal (`goal/extensions/goal.py`)
 

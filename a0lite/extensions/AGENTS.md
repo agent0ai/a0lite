@@ -14,6 +14,7 @@ The bundled extensions: what A0 Lite does beyond dispatching and cannot be turne
 | `context.py` | The AGENTS.md files that apply to the working directory and their text for the system prompt |
 | `chat.py` | Chat lifetime, storage, scrollback, `/clear` (`/new`), `/redraw`, `/resume` |
 | `llm.py` | Providers and models; chat completions over the standard library |
+| `responses.py`, `_ws.py` | OpenAI Responses, shared streaming and incremental WebSocket transport |
 | `agent.py` | The conversation: sends what the user says to the model; `/continue` |
 | `steer.py` | Steering an answer: messages entered meanwhile, sent into the turn or queued behind it; `/message`, `/pause`, `/stop` and their keys |
 | `session.py` | The socket of a running session: messages sent to it from outside, commands first of all, `/sessions` |
@@ -179,6 +180,15 @@ text = await run(Box(label="Chat name"))
 - HTTP is `urllib` in a thread (`fetch`), sent with the headers of `auth(provider)`, a bearer key when there is one, and with the provider's `headers`, which an extension may also set on the `Provider` in a `@before` of `fetch`. `fetch` resolves `$NAME` in header values at request time, like `key`, so a switch of chats uses the new `$A0LITE_SESSION`. A provider that takes its key another way extends `auth`. An HTTP or connection error is raised as `RuntimeError` naming the provider.
 - Tools: `tools` is a list in the chat-completions format and goes out as the `tools` field; white space a reply starts with is dropped, so a model that sends line breaks ahead of a call writes nothing; the calls the model makes come back in the message as `tool_calls`, put together from the pieces of the stream (by `index`, or whole when a provider names none; a call without an id gets one). This format is the only one the rest of A0 Lite sees.
 - A provider that answers a request with tools by an error naming tools is remembered in `without_tools` for the session, and the request is sent again as text (`tooltext.py`); so is every later one, with or without tools, since the conversation may hold calls by then. `"tools": "text"` in the config asks for text from the start, for a model that takes the field and ignores it.
+
+### Responses (`responses.py`, `_ws.py`)
+
+- `openai` uses `api: responses`, ordinary bearer auth (`$OPENAI_API_KEY`) and `GET /models`. No subscription plugin needed. `api: chat` explicitly selects Chat Completions. `chat_only` routes legacy models and Chat-only parameters there before sending; never change APIs on a failed request.
+- `options` converts saved Chat fields on the request only: `reasoning_effort`, token limits, `verbosity`, `response_format` and named function choices. Native fields win. `/reasoning` edits an explicit `reasoning/effort` in place, otherwise keeps the existing `reasoning_effort` path.
+- `stream` shares `/responses` with subscription providers. Default `store: false`. Join system messages in one leading `developer` input for prompt caching unless `body.instructions` replaces it. `items` converts history to text, images, function calls and results. Flatten tools with `strict: false` by default so optional arguments stay optional. Stream text and refusals, signal `llm.calling()` and report usage including cached tokens.
+- Request `reasoning.encrypted_content` and keep reasoning items ahead of the calls they led to, in `_extras` under `responses.<fingerprint>` for the same provider, endpoint and model only. Subscription providers supply their own key. Summaries go to `llm.reasoning` for the transcript.
+- `events` opens one uncompressed WebSocket for direct requests without custom headers, input overrides or background mode. The public socket streams implicitly. Reuse it for the same provider, endpoint and auth until `chat.end`. With identical settings and a strict extension of the last completed input plus reply, send `previous_response_id` and only the new items. Otherwise send full history. Never persist the connection or id.
+- Use full streaming HTTP on a refused upgrade, lost connection or expired id before output. Retry refused upgrades after five minutes. Never replay a partial stream at the transport layer. Interruptions, transient statuses and busy errors raise `llm.Unavailable` for normal retry handling, other errors a `RuntimeError` with the provider's message.
 
 ### Request parameters (`params.py`)
 

@@ -65,7 +65,7 @@ $A0LITE params providers/openrouter/models/org/model-1.5/body/seed=7    # for an
 - The parameters of a model are merged over those of its provider. They are kept in `config.json` of the closest config root as `providers.<name>.body` and `providers.<name>.models.<model id>.body`.
 - Names are the provider's own, nothing is checked: how much a model reasons is set with `reasoning <level>`, which knows the field of each provider. A parameter the provider does not take fails your next request with its error; take it back then.
 
-The providers `anthropic` and `gemini` speak the APIs of Anthropic and Google themselves; every other one is reached over chat completions, and so is any endpoint that `config.json` names: `"providers": {"mine": {"url": "https://host/v1"}}`, with its key in `MINE_API_KEY` of the `.env`, or `"key": ""` when it needs none. The provider `codex` is a ChatGPT subscription: only the user can sign in, by choosing it in the `/provider` dialog.
+`openai` uses Responses with `OPENAI_API_KEY`. Legacy models and Chat-only parameters use Chat Completions; force it with `"providers": {"openai": {"api": "chat"}}`. `codex` uses a ChatGPT subscription: only the user can sign in, in `/provider`. `anthropic` and `gemini` speak their own APIs. Custom endpoints default to Chat Completions: `"providers": {"mine": {"url": "https://host/v1"}}`, with `MINE_API_KEY` in `.env`, or `"key": ""` for none.
 
 ## Messages from outside
 

@@ -269,14 +269,18 @@ def block_text(blocks: list[dict]) -> str:
     return "".join(block["text"] for block in blocks if block.get("type") == "text")
 
 
+def fingerprint(provider: Provider, model: str) -> str:
+    """Bind replay to its origin without saving a possibly private URL in the chat."""
+    return hashlib.sha256(json.dumps([provider.name, provider.url, model]).encode()).hexdigest()
+
+
 async def chat_completions(provider: Provider, model: str, messages: list[dict], on_text, tools) -> dict:
     """`POST /chat/completions`, streamed."""
     usage.clear()
     counted = {"stream": True, "stream_options": {"include_usage": True}}
     body = {"model": model, **counted, **({"tools": tools} if tools else {}), **provider.body}
     model = body["model"]
-    # Bind replay to its origin without saving a possibly private URL in the chat.
-    route = hashlib.sha256(json.dumps([provider.name, provider.url, model]).encode()).hexdigest()
+    route = fingerprint(provider, model)
     reply, reasoning = {"role": "assistant", "content": ""}, ""
     details, opaque, field = [], "", ""
     transcript = ""

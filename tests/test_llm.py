@@ -514,6 +514,124 @@ for i in range(5):
         with self.assertRaisesRegex(RuntimeError, "three empty replies"):
             asyncio.run(self.llm.complete(asked))
 
+    def test_openai_resumes_chat_over_responses_and_recovers_the_full_input_over_http(self):
+        from extensions import _ws, chat
+
+        posts = []
+
+        class OpenAI(Model):
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                posts.append((self.path, self.headers["Authorization"], body))
+                self.answer('data: {"type":"response.output_text.delta","delta":"ok"}\n\ndata: {"type":"response.completed"}\n\n')
+
+        url = self.serve(OpenAI)
+        os.environ["OPENAI_API_KEY"] = "secret"
+        body = {"reasoning_effort": "low", "max_completion_tokens": 500, "stream": True, "stream_options": {"include_usage": True}}
+        self.config.save({"provider": "openai", "model": "gpt-4.1", "providers": {"openai": {"url": url, "body": body}}})
+        provider, _ = self.llm.current()
+        self.assertEqual((provider.api, provider.key), ("responses", "$OPENAI_API_KEY"))
+        self.assertEqual(asyncio.run(self.llm.models(provider)), ["a", "b"])
+        self.enterContext(mock.patch("urllib.request.getproxies", return_value={}))
+        writer = mock.Mock()
+        connect = self.enterContext(mock.patch.object(_ws, "connect", side_effect=[(None, writer), ConnectionError()]))
+        send = self.enterContext(mock.patch.object(_ws, "send"))
+        thought = {"type": "reasoning", "encrypted_content": "cipher", "summary": []}
+        call = {"type": "function_call", "name": "lookup", "arguments": "{}", "call_id": "c"}
+        usage = {"input_tokens": 7, "output_tokens": 2, "total_tokens": 9, "input_tokens_details": {"cached_tokens": 3}}
+        events = [{"type": "response.output_item.done", "item": item} for item in (thought, call)]
+        events += [{"type": "response.completed", "response": {"id": "r", "usage": usage}}, EOFError()]
+        self.enterContext(mock.patch.object(_ws, "receive", side_effect=events))
+        tools = [{"type": "function", "function": {"name": "lookup", "parameters": {}}}]
+        history = [{"role": "system", "content": "short"}, {"role": "user", "content": "hi"},
+                   {"role": "assistant", "content": "hello", "_extras": {"codex.reasoning": [thought]}},
+                   {"role": "user", "content": "look up"}]
+        shown = []
+
+        async def run():
+            history.append(await self.llm.complete(history, shown.append, tools))
+            self.assertEqual(history[-1]["tool_calls"][0]["id"], "c")
+            self.assertEqual(self.llm.usage["prompt_tokens_details"]["cached_tokens"], 3)
+            history.append({"role": "tool", "tool_call_id": "c", "content": "value"})
+            await self.llm.complete(json.loads(json.dumps(history)), shown.append, tools)
+            self.config.save({"model": "other"})
+            await self.llm.complete(history, shown.append, tools)
+            chat.end()
+
+        asyncio.run(asyncio.wait_for(run(), 5))
+        self.assertEqual(shown, ["ok", "ok"])
+        self.assertEqual(connect.await_args.args, (url + "/responses", {"Authorization": "Bearer secret", "User-Agent": "a0lite"}))
+        writer.close.assert_called_once()
+        first, delta = [json.loads(c.args[1]) for c in send.await_args_list]
+        self.assertFalse({"stream", "stream_options", "background", "reasoning_effort", "max_completion_tokens"}.intersection(first))
+        self.assertEqual((first["store"], first["reasoning"], first["max_output_tokens"]), (False, {"effort": "low"}, 500))
+        self.assertEqual(first["include"], ["reasoning.encrypted_content"])
+        self.assertEqual(first["input"][0], {"role": "developer", "content": "short"})
+        self.assertEqual(first["input"][2], {"role": "assistant", "content": [{"type": "output_text", "text": "hello"}]})
+        self.assertEqual(first["tools"], [{"type": "function", "name": "lookup", "strict": False, "parameters": {}}])
+        result = {"type": "function_call_output", "call_id": "c", "output": "value"}
+        self.assertEqual((delta["previous_response_id"], delta["input"]), ("r", [result]))
+        (path, auth, full), (_, _, changed) = posts
+        self.assertEqual((path, auth, full["stream"]), ("/responses", "Bearer secret", True))
+        self.assertNotIn("previous_response_id", full)
+        self.assertEqual(full["input"], [*first["input"], thought, call, result])
+        self.assertEqual(changed["input"], [*first["input"], call, result])
+        self.assertEqual(self.llm.current()[0].body, body)
+
+    def test_openai_translates_saved_parameters_without_overriding_native_fields(self):
+        from extensions import reasoning, responses
+
+        body = {"reasoning_effort": "low", "reasoning": {"effort": "high", "summary": "auto"}, "max_tokens": 100,
+                "verbosity": "low", "response_format": {"type": "json_schema", "json_schema": {"name": "x", "schema": {}}},
+                "tool_choice": {"type": "function", "function": {"name": "lookup"}}}
+        self.assertEqual(responses.options(body), {
+            "reasoning": {"effort": "high", "summary": "auto"}, "max_output_tokens": 100,
+            "text": {"verbosity": "low", "format": {"type": "json_schema", "name": "x", "schema": {}}},
+            "tool_choice": {"type": "function", "name": "lookup"},
+        })
+
+        self.config.save({"provider": "openai", "model": "gpt-5", "providers": {"openai": {"body": body}}})
+        self.assertEqual(reasoning.level(), "high")
+        with contextlib.redirect_stdout(io.StringIO()):
+            asyncio.run(reasoning.reasoning("medium"))
+        self.assertEqual(responses.options(self.llm.current()[0].body)["reasoning"], {"effort": "medium", "summary": "auto"})
+
+    def test_legacy_models_chat_parameters_and_explicit_chat_keep_chat_completions(self):
+        sent = []
+
+        async def events(provider, path, body):
+            sent.append((path, body))
+            yield {"choices": [{"delta": {"content": "ok"}}]}
+
+        self.enterContext(mock.patch.object(self.llm, "events", events))
+        self.assertEqual(self.llm.providers()["openrouter"].api, "chat")
+        for model, extra in (("gpt-3.5-turbo", {}), ("gpt-4-0613", {}), ("gpt-4o", {"body": {"stop": "end"}}),
+                             ("gpt-4o", {"api": "chat", "body": {"stop": None, "reasoning_effort": "low"}})):
+            self.config.save({"provider": "openai", "model": model, "providers": {"openai": {"headers": {"X-Test": "1"}, **extra}}})
+            asyncio.run(self.llm.complete([{"role": "user", "content": "hi"}], lambda _: None))
+            self.assertEqual(sent[-1][0], "/chat/completions")
+        self.assertEqual(sent[-2][1]["stop"], "end")
+        self.assertEqual(sent[-1][1]["reasoning_effort"], "low")
+
+    def test_openai_does_not_switch_apis_on_errors_or_accept_a_truncated_stream(self):
+        seen, shown = [], []
+
+        async def events(provider, path, body):
+            seen.append(path)
+            yield {"type": "response.refusal.delta", "delta": "no"}
+            if error:
+                yield error
+
+        self.enterContext(mock.patch.object(self.llm, "events", events))
+        self.config.save({"provider": "openai", "model": "gpt-4o", "providers": {"openai": {"headers": {"X-Test": "1"}}}})
+        error = {"type": "error", "status": 400, "message": "model does not support images in Responses"}
+        with self.assertRaisesRegex(RuntimeError, "does not support images"):
+            asyncio.run(self.llm.complete([], shown.append))
+        error = None
+        with self.assertRaises(self.llm.Unavailable):
+            asyncio.run(self.llm.complete([], shown.append))
+        self.assertEqual((seen, shown), (["/responses", "/responses"], ["no", "no"]))
+
     def test_chatgpt_subscription_signs_requests_renews_its_token_and_sends_reasoning_back(self):
         import plugins.a0lite.codex.extensions.codex as codex
 
@@ -595,8 +713,9 @@ for i in range(5):
 
         asyncio.run(asyncio.wait_for(run(), 5))
         self.assertEqual(server.headers["Authorization"], f"Bearer {Codex.fresh}")
+        self.assertEqual(server.headers["OpenAI-Beta"], "responses_websockets=2026-02-06")
         first, delta, edited, stale = server.frames
-        self.assertEqual(first["type"], "response.create")
+        self.assertEqual((first["type"], first["stream"]), ("response.create", True))
         self.assertNotIn("previous_response_id", first)
         self.assertEqual(delta["previous_response_id"], "0")
         self.assertEqual(delta["input"], [{"type": "function_call_output", "call_id": "c", "output": "result"}])
@@ -606,20 +725,20 @@ for i in range(5):
         self.assertEqual(len(Codex.asked[0]["input"]), len(messages))
 
     def test_codex_removes_refused_images_but_keeps_them_on_broken_streams(self):
-        from extensions import agent, chat, paste
+        from extensions import _ws, agent, chat, paste
         from plugins.a0lite.codex.extensions import codex
 
         self.config.set_env(codex.ACCESS, Codex.fresh)
         self.config.save({"provider": "codex", "model": "a"})
         self.enterContext(mock.patch("urllib.request.getproxies", return_value={}))
-        self.enterContext(mock.patch.object(codex._ws, "connect", return_value=(None, mock.Mock())))
-        send = self.enterContext(mock.patch.object(codex._ws, "send"))
+        self.enterContext(mock.patch.object(_ws, "connect", return_value=(None, mock.Mock())))
+        send = self.enterContext(mock.patch.object(_ws, "send"))
         refused = {"type": "error", "status": 400, "error": {"message": "bad image"}}
         partial = {"type": "response.output_text.delta", "delta": "cut"}
         calling = {"type": "response.output_item.added", "item": {"type": "function_call"}}
         ok = [{"type": "response.output_text.delta", "delta": "ok"}, {"type": "response.completed", "response": {"id": "r"}}]
         events = [*ok, refused, *ok, partial, ConnectionError(), *ok, calling, EOFError(), *ok, refused, *ok, *ok]
-        self.enterContext(mock.patch.object(codex._ws, "receive", side_effect=events))
+        self.enterContext(mock.patch.object(_ws, "receive", side_effect=events))
         self.enterContext(contextlib.redirect_stdout(io.StringIO()))
         chat.new()
         chat.save()
