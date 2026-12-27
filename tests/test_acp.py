@@ -20,6 +20,13 @@ class Model(BaseHTTPRequestHandler):
     waiting = threading.Event()
     started = threading.Event()
 
+    def do_GET(self):
+        if self.path != "/models":
+            return self.send_error(404)
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b'{"data":[{"id":"org/model"}]}')
+
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         last = body["messages"][-1]
@@ -280,6 +287,21 @@ class AcpTest(unittest.TestCase):
             self.assertEqual(waiting.wait(5), 1)
         finally:
             Model.waiting.set()
+
+    def test_pipe_catalog(self):
+        def catalog(*args):
+            return json.loads(self.client("--session=", "pipe", "catalog", *args).communicate(timeout=5)[0])
+
+        self.settings["providers"]["other"] = dict(self.settings["providers"]["test"], title="Other API")
+        self.config.write_text(json.dumps(self.settings))
+        listing = catalog()
+        self.assertEqual(listing.pop("providers")["other"], "Other API")
+        self.assertEqual(listing, {"provider": "test", "model": "users"})
+        self.assertEqual(catalog("other"), {"model": "", "models": ["org/model"]})
+        self.assertEqual(catalog("test")["model"], "users")
+        self.assertEqual(self.client("pipe", "catalog", "missing").wait(5), 1)
+        self.assertEqual(json.loads(self.config.read_text()), self.settings)
+        self.assertFalse((self.home / ".a0lite/chats").exists())
 
     def test_pipe_commands_and_reload(self):
         def run(*args, **request):

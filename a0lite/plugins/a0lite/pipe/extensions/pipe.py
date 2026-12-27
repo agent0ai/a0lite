@@ -5,10 +5,10 @@ import json
 import os
 import sys
 
-from core import kernel, ui
+from core import config, kernel, ui
 from core.commands import command
-from core.extensions import Call, after, before
-from extensions import agent, chat, session
+from core.extensions import Call, after, before, extensible
+from extensions import agent, chat, llm, session
 
 output = None
 pending: set[asyncio.Task] = set()
@@ -91,11 +91,28 @@ async def request(data: dict) -> None:
     await session.receive(data, reply, stream=True)
 
 
-@command("pipe", "One steerable turn over JSON lines: [--chat=<id>] pipe")
+@extensible
+async def catalog(name: str) -> dict:
+    """List providers locally. Only ask for models when a provider is named."""
+    providers = llm.providers()
+    settings = config.load()
+    if name:
+        if name not in providers:
+            raise LookupError(f"Unknown provider: {name}")
+        model = settings.get("model", "") if name == settings.get("provider") else ""
+        return {"model": model, "models": await llm.models(providers[name])}
+    return {"provider": settings.get("provider", ""), "model": settings.get("model", ""),
+            "providers": {name: p.title for name, p in providers.items()}}
+
+
+@command("pipe", "One steerable turn over JSON lines: [--chat=<id>] pipe; discovery: pipe catalog [provider]")
 async def pipe(args: str) -> None:
     global output
     if args == "--check":
         return ui.write("a0lite pipe 1")
+    action, _, name = args.partition(" ")
+    if action == "catalog":
+        return ui.write(json.dumps(await catalog(name.strip())))
     if args not in ("", "continue", "reload") or sys.stdin.isatty() or session.captured.get() is not None or output:
         raise ValueError("Use [--chat=<id>] pipe with piped input")
     output = os.fdopen(os.dup(1), "wb")

@@ -9,7 +9,7 @@ The plugins A0 Lite ships with, under the author `a0lite`: features that work li
 | Plugin | Files in its `extensions/` | Owns |
 | --- | --- | --- |
 | `acp` | `acp.py` | `acp`: A0 Lite as an agent of the Agent Client Protocol: the router a client starts and the worker of each session |
-| `pipe` | `pipe.py` | One steerable turn over JSON lines |
+| `pipe` | `pipe.py` | One steerable turn over JSON lines and provider/model discovery |
 | `anthropic` | `anthropic.py` | Claude as a provider: the Messages API of Anthropic |
 | `bedrock` | `bedrock.py` | Amazon Bedrock Runtime over Chat Completions |
 | `codex` | `codex.py`, `_ws.py` | A ChatGPT subscription as a provider: the sign-in, its tokens, the Responses API of Codex |
@@ -46,6 +46,7 @@ The plugins A0 Lite ships with, under the author `a0lite`: features that work li
 
 ### Pipe (`pipe/extensions/pipe.py`)
 
+- `a0lite --session= pipe catalog` prints one JSON object with the configured `provider` and `model` (empty if unset) and `providers` (id to title, including presets, not a sign-in check). `pipe catalog <provider>` returns its configured `model` (empty for other providers) and `models` (ids from `llm.models` for that provider only). Neither starts a turn, creates a chat nor selects anything.
 - `a0lite --session= pipe --check` reports `a0lite pipe 1`. `a0lite [--chat=<id>] pipe` serves one request on pipes, not a terminal. Add `--isolated` before the command to keep settings private. Do not start another transport inside a session. Each direction carries UTF-8 JSON objects, one per line. Stdout is protocol only.
 - Read `{"session":"<id>"}`. Send `{"message":"literal prompt"}` once. Before or during the answer send session commands as on the socket: `{"command":"/reasoning high"}` before starting, `/message <text>` to steer, `/stop` to cancel. Wait for `code` (zero on acceptance) before the next request. The controller is trusted like a socket client. A command starting work (including `/continue`) adds `turn: true` to its reply; its code acknowledges the command, not the answer. Follow completion of turns and their scheduled follow-ups, including background terminal deliveries and socket requests while stdin is idle. Replacing a timer is not an interruption. Start a new Pipe to change chats.
 - `delta` streams text, `assistant` is a complete reply item, `tool` its next action. Only `{"done":true}` succeeds; `error` includes interruption. EOF on input lets the work finish and saves pending attachments on command-only requests. Reload restores the original pipes and resumes the same chat without repeating the session event or prompt. An idle reload acknowledges after restarting. The process exits; resume its chat for another turn.
