@@ -10,6 +10,7 @@ Contract tests for the kernel (`test_core.py`: extension order and overrides, a 
 - Set `HOME` to the temporary home when testing shared skills so `~/.agents/skills` stays isolated.
 - `tests/__init__.py` puts `a0lite/` on the import path, so the tests import `core` and `extensions` as A0 Lite does; they are therefore run from the repository with `-t .`.
 - Tests that register extensions clear `core.extensions._before`, `_after` and `_wrap` afterwards; tests that call `load()` restore `sys.modules` and run in a temporary home. A test that uses a project's `.a0lite` or `AGENTS.md` trusts the folder first, with `core.paths.set_trust`. The global config of a test is `paths.personal()` in its temporary home. Every test starts as a process that has read no config (`core.config.layers` is `None`); one that writes a `config.json` by hand after the config was read sets it to `None` again, as a restart.
+- `test_llm.py` serves Codex WebSocket frames locally to check masked uploads, fragmentation, ping/pong, tool deltas, changed history, cached-token counts and full HTTP recovery on an expired response id. Simulated Codex events check that refused images leave active history and text or tool stream interruptions preserve them.
 
 ## Verification
 

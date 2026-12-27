@@ -3,6 +3,7 @@
 import asyncio
 import base64
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -110,6 +111,49 @@ class Codex(BaseHTTPRequestHandler):
 
     def log_message(self, *args):
         pass
+
+
+class SocketCodex(Codex):
+    """One upgrade, a fragmented call, a continuation, then a stale id to recover over HTTP."""
+
+    def do_GET(self):
+        self.server.headers = self.headers
+        key = self.headers["Sec-WebSocket-Key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+        self.wfile.write(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                         b"Sec-WebSocket-Accept: " + base64.b64encode(hashlib.sha1(key.encode()).digest()) + b"\r\n\r\n")
+
+        def read():
+            opcode, size = self.rfile.read(2)
+            assert size & 128
+            size &= 127
+            if size > 125:
+                size = int.from_bytes(self.rfile.read(2 if size == 126 else 8))
+            mask = self.rfile.read(4)
+            return opcode, bytes(b ^ mask[i % 4] for i, b in enumerate(self.rfile.read(size)))
+
+        def send(frame, data):
+            size = len(data)
+            length = bytes([size]) if size < 126 else b"\x7e" + size.to_bytes(2)
+            self.wfile.write(bytes([frame]) + length + data)
+
+        for i in range(4):
+            opcode, data = read()
+            assert opcode == 129
+            self.server.frames.append(json.loads(data))
+            if not i:
+                item = {"type": "function_call", "name": "terminal", "call_id": "c", "arguments": "{}"}
+                event = json.dumps({"type": "response.output_item.done", "item": item}).encode()
+                send(1, event[:5])
+                send(137, b"ping")
+                assert read() == (138, b"ping")
+                send(128, event[5:])
+            elif i == 3:
+                send(129, b'{"type":"error","error":{"code":"previous_response_not_found"}}')
+                return
+            else:
+                send(129, b'{"type":"response.output_text.delta","delta":"ok"}')
+            usage = {"input_tokens": 9, "output_tokens": 1, "total_tokens": 10, "input_tokens_details": {"cached_tokens": 5}}
+            send(129, json.dumps({"type": "response.completed", "response": {"id": str(i), "usage": usage}}).encode())
 
 
 class Claude(BaseHTTPRequestHandler):
@@ -520,6 +564,81 @@ for i in range(5):
         asyncio.run(self.llm.complete(messages, lambda text: None, tools))
         self.assertEqual(Codex.asked[-1]["instructions"], "custom")
         self.assertEqual(Codex.asked[-1]["input"], second["input"][1:])
+
+    def test_codex_sends_only_new_items_on_the_same_socket(self):
+        from extensions import chat
+        server = HTTPServer(("127.0.0.1", 0), SocketCodex)
+        server.frames = []
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.enterContext(mock.patch.object(Codex, "asked", []))
+        self.enterContext(mock.patch("urllib.request.getproxies", return_value={}))
+        self.config.set_env("CODEX_ACCESS_TOKEN", Codex.fresh)
+        url = f"http://127.0.0.1:{server.server_port}"
+        self.config.save({"provider": "codex", "model": "a", "providers": {"codex": {"url": url}}})
+        image = {"type": "image_url", "image_url": {"url": "data:image/png;base64," + "A" * 70000}}
+        messages = [{"role": "user", "content": [image]}]
+
+        async def run():
+            try:
+                messages.append(await self.llm.complete(messages))
+                messages.append({"role": "tool", "tool_call_id": "c", "content": "result"})
+                messages.append(await self.llm.complete(messages, lambda _: None))
+                self.assertEqual(self.llm.usage["prompt_tokens_details"]["cached_tokens"], 5)
+                messages[0] = {"role": "user", "content": "edited"}
+                messages.append(await self.llm.complete(messages, lambda _: None))
+                messages.append({"role": "user", "content": "next"})
+                await self.llm.complete(messages)
+            finally:
+                chat.end()
+
+        asyncio.run(asyncio.wait_for(run(), 5))
+        self.assertEqual(server.headers["Authorization"], f"Bearer {Codex.fresh}")
+        first, delta, edited, stale = server.frames
+        self.assertEqual(first["type"], "response.create")
+        self.assertNotIn("previous_response_id", first)
+        self.assertEqual(delta["previous_response_id"], "0")
+        self.assertEqual(delta["input"], [{"type": "function_call_output", "call_id": "c", "output": "result"}])
+        self.assertNotIn("previous_response_id", edited)
+        self.assertEqual(stale["previous_response_id"], "2")
+        self.assertNotIn("previous_response_id", Codex.asked[0])
+        self.assertEqual(len(Codex.asked[0]["input"]), len(messages))
+
+    def test_codex_removes_refused_images_but_keeps_them_on_broken_streams(self):
+        from extensions import agent, chat, paste
+        from plugins.a0lite.codex.extensions import codex
+
+        self.config.set_env(codex.ACCESS, Codex.fresh)
+        self.config.save({"provider": "codex", "model": "a"})
+        self.enterContext(mock.patch("urllib.request.getproxies", return_value={}))
+        self.enterContext(mock.patch.object(codex._ws, "connect", return_value=(None, mock.Mock())))
+        send = self.enterContext(mock.patch.object(codex._ws, "send"))
+        refused = {"type": "error", "status": 400, "error": {"message": "bad image"}}
+        partial = {"type": "response.output_text.delta", "delta": "cut"}
+        calling = {"type": "response.output_item.added", "item": {"type": "function_call"}}
+        ok = [{"type": "response.output_text.delta", "delta": "ok"}, {"type": "response.completed", "response": {"id": "r"}}]
+        events = [*ok, refused, *ok, partial, ConnectionError(), *ok, calling, EOFError(), *ok, refused, *ok, *ok]
+        self.enterContext(mock.patch.object(codex._ws, "receive", side_effect=events))
+        self.enterContext(contextlib.redirect_stdout(io.StringIO()))
+        chat.new()
+        chat.save()
+        log = chat.folder() / "messages.jsonl"
+
+        async def run():
+            try:
+                for data, kept in ((b"good", 1), (b"bad", 1), (None, 1), (None, 1), (None, 0), (None, 0)):
+                    agent.keep({"role": "user", "content": [paste.picture("image/png", data)] if data else "next"})
+                    self.assertEqual(await agent.respond(), "ok")
+                    self.assertEqual(log.read_text().count("data:image/"), kept)
+            finally:
+                chat.end()
+
+        asyncio.run(asyncio.wait_for(run(), 5))
+        frames = [json.loads(call.args[1]) for call in send.await_args_list]
+        self.assertEqual([i for i, frame in enumerate(frames) if "previous_response_id" in frame], [1, 3, 5, 7, 9])
+        self.assertEqual(log.read_text().count("An image was here"), 2)
+        self.assertNotIn('"cut"', log.read_text())
 
     def serve(self, handler) -> str:
         """Start a server of the handler; its address."""
