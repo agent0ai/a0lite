@@ -382,6 +382,24 @@ class ToolsTest(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(last.background)
             self.assertEqual(background.ended(), [])
 
+    async def test_background_result_does_not_hide_goal_progress(self):
+        from extensions import chat, llm
+        from plugins.a0lite.goal.extensions import goal
+
+        chat.new()
+        self.addCleanup(chat.end)
+        answer = {"role": "assistant", "content": "ok"}
+        call = {"id": "1", "function": {"name": "terminal", "arguments": '{"command":"true"}'}}
+        replies = [answer, dict(answer, tool_calls=[call]), answer, answer, answer]
+        notice = "[system] Background session 0 has finished"
+        with mock.patch.object(llm, "complete", side_effect=replies), mock.patch.object(
+            self.agent, "more", side_effect=lambda calls: [notice] if calls else []
+        ):
+            goal.set_goal("Check the results")
+            while chat.tasks:
+                await asyncio.gather(*chat.tasks)
+        self.assertEqual((goal.rounds, goal.goal()["state"]), (4, "paused"))  # idle, tool, idle, idle
+
     async def test_idle_background_wakes_once_per_hour_instead_of_goal_rounds(self):
         from core import kernel
         from extensions import background, chat

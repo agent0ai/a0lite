@@ -28,7 +28,7 @@ OPTIONS = {
 LIMIT = 50  # rounds in a row, unless `goal.limit` in the config says otherwise
 STALLED = 2  # rounds in a row without a tool call that pause the goal
 rounds = 0  # asked in a row since the goal was set or resumed
-idle = 0  # of the last rounds, those answered without a tool call
+idle = 0  # consecutive rounds started since the last tool call
 
 
 def goal() -> dict:
@@ -61,19 +61,24 @@ def put(state: str, text: str = "") -> None:
     box.refresh()
 
 
+@after("extensions.tools.run")
+def progress(call: Call) -> None:
+    global idle
+    idle = 0
+
+
 @extensible
 def ask() -> None:
     """Have the agent work on the goal for another round: when it is active, and nothing else is going on or comes first."""
     global rounds, idle
     if goal().get("state") != "active" or wait.timer or steer.waiting or steer.queued:
         return
-    last = next((message["role"] for message in reversed(agent.messages) if message["role"] in ("tool", "user")), "")
-    idle = idle + 1 if rounds and last != "tool" else 0  # the turn before did nothing but talk
     if idle >= STALLED or rounds >= limit():
         put("paused")
         why = "no progress" if idle >= STALLED else f"{limit()} rounds"
         return ui.write(f"Goal paused after {why}. It goes on with /goal resume.")
     rounds += 1
+    idle += 1
     ui.write(ui.paint(f"Goal round {rounds}", "muted"))
     chat.start(kernel.answer(config.prompt("goal").replace("{goal}", goal()["text"])), turn=True)
 
