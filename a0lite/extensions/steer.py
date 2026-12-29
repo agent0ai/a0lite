@@ -54,6 +54,7 @@ def join(call: Call) -> None:
     """Echo the messages that join this turn and give each to the model inside `prompts/steer.md`."""
     for text in (texts := take(waiting)):
         box.echo(text)
+        chat.record("in", text)
     call.result += [config.prompt("steer").strip().replace("{message}", text) for text in texts]
 
 
@@ -69,6 +70,7 @@ async def send(text: str, interrupt: bool = False) -> None:
         finally:
             sending_now = False
     box.echo(text)
+    chat.record("in", text)
     turn = await kernel.answer(text)  # a message beginning with / is still text
     if turn.done() and not turn.cancelled() and (error := turn.exception()):
         ui.fail(error)

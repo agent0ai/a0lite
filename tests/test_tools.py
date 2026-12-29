@@ -297,6 +297,7 @@ class ToolsTest(unittest.IsolatedAsyncioTestCase):
                 answer.assert_awaited_once_with("question")
             self.assertEqual(steer.waiting, [])
             self.assertFalse(steer.sending_now)
+            self.assertEqual(chat.events, [{"kind": "in", "text": "question"}])
             self.assertIn(self.terminal.BACKGROUND_HINT.format(session=5), turn.result().text)
             await asyncio.sleep(1)
             self.assertEqual(background.ended(), ["[system] Background session 5 has finished\nearly\nlate"])
@@ -649,6 +650,7 @@ class ToolsTest(unittest.IsolatedAsyncioTestCase):
             joined = await joining  # the model gets each message with the note that the work goes on
             self.assertEqual(([text.split("\n\n[")[0] for text in joined], steer.waiting), (["one", "two\n\nthree\n\ndraft"], []))
             self.assertEqual(([text.endswith("]") for text in joined], echoed.call_args_list), ([True, True], [mock.call("one"), mock.call("two\n\nthree\n\ndraft")]))
+            self.assertEqual(steer.chat.events, [{"kind": "in", "text": "one"}, {"kind": "in", "text": "two\n\nthree\n\ndraft"}])
             self.assertEqual((steer.pause_now(""), bool(steer.paused)), (None, True))
             await self.agent.go_on()  # `continue` lets the paused answer go on and asks the model nothing
             self.assertEqual((steer.paused, self.agent.messages), (None, []))
