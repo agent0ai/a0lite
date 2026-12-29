@@ -1,6 +1,6 @@
 Change how much of a tool call is shown with /verbosity
 Type while the agent works: Enter sends your message into the running turn
-Tab instead of Enter queues a message for after the running turn
+While the agent works, Tab queues a message or a command when there is nothing to complete
 Esc during an answer asks whether to stop or pause it
 Shift+Enter starts a new line in the input box
 Type / to list all commands, Tab completes one

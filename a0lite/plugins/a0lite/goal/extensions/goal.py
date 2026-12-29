@@ -8,7 +8,7 @@ import time
 
 from core import config, kernel, ui
 from core.commands import command, literal
-from core.extensions import Call, after, extensible
+from core.extensions import Call, after, before, extensible
 
 from extensions import agent, background, chat, session, steer, wait
 from extensions import input as box
@@ -85,12 +85,15 @@ def ask() -> None:
 
 @after("extensions.agent.turn")
 def watch(call: Call) -> None:
-    """A turn that is interrupted or fails pauses the goal: it would fail the same way. Background results wake the agent themselves."""
-    if goal().get("state") != "active":
-        return
-    if call.exception:
-        return put("paused")
-    if not background.pending():
+    """An interrupted or failed turn pauses the goal."""
+    if call.exception and goal().get("state") == "active":
+        put("paused")
+
+
+@before("extensions.steer.advance")
+def resume(call: Call) -> None:
+    """The queue can end with a command instead of a turn. Background results wake the agent themselves."""
+    if goal().get("state") == "active" and not background.pending():
         ask()
 
 

@@ -1,11 +1,12 @@
 """Steering: messages entered while a message is being answered.
 
 Enter sends one into the turn: it joins the conversation behind the results of the tools that run,
-without interrupting anything. Tab queues one: it is sent when the turn is done, one message a turn.
+without interrupting anything. Tab completes or queues the input, commands included, for after this turn.
 Both lists are shown above the input box, and four keys move what is in them.
 """
 
 import asyncio
+import sys
 
 from core import config, kernel, ui
 from core.commands import command, literal
@@ -22,6 +23,10 @@ LISTS = (("Sent after next tool call (F2 send immediately, F3 edit):", waiting),
 
 box.KEYS.update({"\x1bOQ": "f2", "\x1bOR": "f3", "\x1bOS": "f4", "\x1b[12~": "f2", "\x1b[13~": "f3", "\x1b[14~": "f4"})
 box.KEYS.update({"\x1b[15~": "f5", "\x1b[17~": "f6", "\x1b[18~": "f7"})
+
+
+class QueuedCommand(str):
+    """Only a command queued at the keyboard runs. A message can also start with /."""
 
 
 def take(texts: list[str]) -> list[str]:
@@ -72,10 +77,17 @@ async def send(text: str, interrupt: bool = False) -> None:
 @box.on("enter")
 @box.on("tab")
 def enter(target: box.Box, key: str) -> bool:
-    """During an answer Enter sends a message into the turn and Tab queues it."""
+    """Tab queues what it cannot complete. Enter still runs commands immediately."""
     text = target.text.strip()
-    if target.label or not text or text.startswith("/") or not kernel.busy():
+    if target.label or target.choices is not None or not text or not kernel.busy():
         return False
+    if target.text.startswith("/"):
+        if key == "enter":
+            return False
+        menu = box.completions(target)
+        if menu and menu[target.picked() or 0][0] != target.text.rpartition(" ")[2]:
+            return False
+        text = QueuedCommand(text)
     (add if key == "enter" else queued.append)(text)
     box.history.append(text)
     target.reset()
@@ -87,12 +99,16 @@ def enter(target: box.Box, key: str) -> bool:
 @box.on("f4")
 @box.on("f5")
 def move(target: box.Box, key: str) -> bool:
-    """F2 sends what waits at once, F4 moves the queue to what waits, F3 and F5 take a list back into the box to be edited."""
+    """F2 sends what waits at once, F4 sends the queue now, F3 and F5 take a list back into the box to be edited."""
     text = target.text.strip()
     if key == "f2" and waiting:
         chat.start(send("\n\n".join(take(waiting)), interrupt=True), turn=True)
     elif key == "f4":
-        add(*take(queued))
+        for item in take(queued):
+            if isinstance(item, QueuedCommand):
+                chat.start(execute(item, now=True))
+            else:
+                add(item)
     elif key != "f2" and not target.label:
         target.edit(0, len(target.text), "\n\n".join([*take(waiting if key == "f3" else queued), *[text] * bool(text)]))
     return True
@@ -188,8 +204,35 @@ def follow(call: Call) -> None:
     """A turn that ended well is followed by what waits: a message that came too late to join it, or the next queued one."""
     global paused
     paused = None
-    if call.exception is None and (waiting or queued):
-        chat.start(send("\n\n".join(take(waiting)) or queued.pop(0)), turn=True)
+    if call.exception is None:
+        advance()
+
+
+@extensible
+def advance() -> None:
+    """Give late messages priority, then take one queued input."""
+    if waiting or queued:
+        text = "\n\n".join(take(waiting)) or queued.pop(0)
+        chat.start(execute(text) if isinstance(text, QueuedCommand) else send(text), turn=True)
+
+
+@extensible
+async def execute(text: str, now: bool = False) -> None:
+    """Run a queued command like Enter. If it starts no turn, continue the queue ourselves."""
+    if not now:
+        await agent.ready()
+    previous = kernel.turn
+    box.typed.set(text)
+    try:
+        await kernel.attempt(text)
+    except SystemExit as e:
+        asyncio.get_running_loop().call_soon(sys.exit, e.code)  # exit outside the background task
+        return
+    box.refresh()
+    if not now:
+        await asyncio.sleep(0)  # let a command like /goal start its scheduled turn
+        if kernel.turn is previous:
+            advance()
 
 
 @after("extensions.input.notes")
@@ -203,5 +246,5 @@ def show(call: Call) -> None:
 def hint(call: Call) -> None:
     target = call.args[0]
     if call.result and kernel.busy():
-        typed = target.text.strip() and not target.text.startswith("/")
+        typed = target.text.strip()
         call.result[:] = ["⇥ Queue", *call.result] if typed else ["F6 Resume" if paused else "F6 Pause", "F7 Stop", *call.result]

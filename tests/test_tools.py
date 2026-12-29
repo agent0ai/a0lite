@@ -733,6 +733,51 @@ class ToolsTest(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0)
             sent.assert_awaited_once_with("2 degrees")
 
+    async def test_tab_completes_then_queues_commands_but_external_messages_stay_literal(self):
+        from core import kernel
+        from extensions import chat, steer
+        from plugins.a0lite.goal.extensions import goal
+
+        chat.new()
+        self.addCleanup(chat.end)
+        box = steer.box
+        target = box.Box("/goa")
+        with mock.patch.object(kernel, "busy", return_value=True), mock.patch.object(steer.session, "server"):
+            box.press(target, "tab")
+            self.assertEqual((target.text, steer.queued), ("/goal", []))
+            target.reset("/goal r")
+            box.press(target, "tab")
+            self.assertEqual(target.text, "/goal resume")
+            target.reset("/goal Check the results")
+            self.assertEqual(box.hints(target)[0], "⇥ Queue")
+            box.press(target, "tab")
+            box.press(box.Box("/goal pause"), "tab")
+            await steer.message("--queue /goal clear")
+            self.assertEqual((target.text, goal.goal()), ("", {}))
+            self.assertEqual(steer.queued, ["/goal Check the results", "/goal pause", "/goal clear"])
+        with mock.patch.object(box, "echo"), mock.patch.object(self.agent, "respond", mock.AsyncMock()):
+            await kernel.answer("first")
+            while chat.tasks:
+                await asyncio.gather(*chat.tasks)
+        self.assertEqual((goal.describe(), goal.rounds, steer.queued), ("Goal paused: Check the results", 0, []))
+        self.assertEqual([m["content"] for m in self.agent.messages if m["role"] == "user"], ["first", "/goal clear"])
+
+    async def test_queued_command_does_not_strand_the_goal(self):
+        from core import kernel
+        from extensions import chat, steer
+        from plugins.a0lite.goal.extensions import goal
+
+        chat.new()
+        self.addCleanup(chat.end)
+        with mock.patch.object(kernel, "busy", return_value=True):
+            steer.box.press(steer.box.Box("/goal Check the results"), "tab")
+            steer.box.press(steer.box.Box("/goal"), "tab")
+        with mock.patch.object(self.agent, "respond", mock.AsyncMock()):
+            await kernel.answer("first")
+            while chat.tasks:
+                await asyncio.gather(*chat.tasks)
+        self.assertEqual((goal.rounds, goal.goal()["state"]), (2, "paused"))
+
     async def test_queued_turn_precedes_the_goal_and_interruption_stops_both(self):
         from core import kernel
         from extensions import chat, steer
