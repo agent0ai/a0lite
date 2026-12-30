@@ -42,7 +42,7 @@ def items(messages: list[dict], key: str) -> list[dict]:
     return found
 
 
-last = None  # route, reader, writer, settings, expected input prefix, response id
+last = None  # route, reader, writer, expiry, settings, expected input prefix, response id
 http_until = {}  # endpoint -> when to try the upgrade again
 
 
@@ -64,21 +64,23 @@ async def events(provider: llm.Provider, body: dict, reply: dict, key: str, head
     if direct and not custom and time.monotonic() >= http_until.get(url, 0):
         auth = await asyncio.to_thread(llm.auth, provider)
         route = provider.name, url, auth, headers
-        if last and last[0] != route:
-            disconnect()
         settings = body.copy()
         inputs = settings.pop("input")
         frame = {"type": "response.create", **body}
         writer, started = None, False
         try:
             if last:
-                _, reader, writer, options, prefix, previous = last
+                saved, reader, writer, expires, options, prefix, previous = last
                 last = None
-                if settings == options and len(inputs) > len(prefix) and inputs[:len(prefix)] == prefix:
+                if saved != route or time.monotonic() >= expires or reader.at_eof() or writer.is_closing():
+                    writer.close()
+                    writer = None
+                elif settings == options and len(inputs) > len(prefix) and inputs[:len(prefix)] == prefix:
                     frame.update(previous_response_id=previous, input=inputs[len(prefix):])
-            else:
+            if writer is None:
                 async with asyncio.timeout(10):
                     reader, writer = await _ws.connect(url, {**auth, "User-Agent": "a0lite", **headers})
+                    expires = time.monotonic() + 45 * 60  # leave room for a full request before the one-hour limit
             async with asyncio.timeout(600):
                 await _ws.send(writer, json.dumps(frame).encode())
                 while True:
@@ -92,7 +94,7 @@ async def events(provider: llm.Provider, body: dict, reply: dict, key: str, head
                     if kind == "response.completed":
                         if previous := response.get("id"):
                             options, prefix = copy.deepcopy((settings, inputs + items([reply], key)))
-                            last = route, reader, writer, options, prefix, previous
+                            last = route, reader, writer, expires, options, prefix, previous
                             writer = None  # handed off to the next request
                         return
                     if kind in ("response.failed", "error", "response.incomplete"):

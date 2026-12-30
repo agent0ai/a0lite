@@ -113,6 +113,12 @@ class Codex(BaseHTTPRequestHandler):
         pass
 
 
+def socket_pair():
+    reader, writer = mock.Mock(), mock.Mock()
+    reader.at_eof.return_value = writer.is_closing.return_value = False
+    return reader, writer
+
+
 class SocketCodex(Codex):
     """One upgrade, a fragmented call, a continuation, then a stale id to recover over HTTP."""
 
@@ -533,8 +539,8 @@ for i in range(5):
         self.assertEqual((provider.api, provider.key), ("responses", "$OPENAI_API_KEY"))
         self.assertEqual(asyncio.run(self.llm.models(provider)), ["a", "b"])
         self.enterContext(mock.patch("urllib.request.getproxies", return_value={}))
-        writer = mock.Mock()
-        connect = self.enterContext(mock.patch.object(_ws, "connect", side_effect=[(None, writer), ConnectionError()]))
+        reader, writer = socket_pair()
+        connect = self.enterContext(mock.patch.object(_ws, "connect", side_effect=[(reader, writer), ConnectionError()]))
         send = self.enterContext(mock.patch.object(_ws, "send"))
         thought = {"type": "reasoning", "encrypted_content": "cipher", "summary": []}
         call = {"type": "function_call", "name": "lookup", "arguments": "{}", "call_id": "c"}
@@ -577,6 +583,33 @@ for i in range(5):
         self.assertEqual(full["input"], [*first["input"], thought, call, result])
         self.assertEqual(changed["input"], [*first["input"], call, result])
         self.assertEqual(self.llm.current()[0].body, body)
+
+    def test_responses_replaces_old_or_closed_sockets_on_the_next_request(self):
+        from extensions import _ws, responses
+
+        self.enterContext(mock.patch("urllib.request.getproxies", return_value={}))
+        self.addCleanup(responses.disconnect)
+        clock = self.enterContext(mock.patch.object(responses, "time")).monotonic
+        reader, writer = socket_pair()
+        connect = self.enterContext(mock.patch.object(_ws, "connect", return_value=(reader, writer)))
+        send = self.enterContext(mock.patch.object(_ws, "send"))
+        done = {"type": "response.completed", "response": {"id": "r"}}
+        self.enterContext(mock.patch.object(_ws, "receive", return_value=done))
+        provider = self.llm.Provider("test", "http://localhost", "")
+        messages = []
+
+        async def run():
+            for minute in (0, 44, 45, 46):
+                clock.return_value = minute * 60
+                reader.at_eof.return_value = minute == 46
+                messages.append({"role": "user", "content": "hi"})
+                await responses.stream(provider, "a", messages, None, None, {}, "")
+                frame = json.loads(send.await_args.args[1])
+                self.assertEqual("previous_response_id" in frame, minute == 44)
+                self.assertEqual(len(frame["input"]), 1 if minute == 44 else len(messages))
+
+        asyncio.run(run())
+        self.assertEqual((connect.await_count, writer.close.call_count), (3, 2))
 
     def test_openai_translates_saved_parameters_without_overriding_native_fields(self):
         from extensions import reasoning, responses
@@ -731,7 +764,7 @@ for i in range(5):
         self.config.set_env(codex.ACCESS, Codex.fresh)
         self.config.save({"provider": "codex", "model": "a"})
         self.enterContext(mock.patch("urllib.request.getproxies", return_value={}))
-        self.enterContext(mock.patch.object(_ws, "connect", return_value=(None, mock.Mock())))
+        self.enterContext(mock.patch.object(_ws, "connect", return_value=socket_pair()))
         send = self.enterContext(mock.patch.object(_ws, "send"))
         refused = {"type": "error", "status": 400, "error": {"message": "bad image"}}
         partial = {"type": "response.output_text.delta", "delta": "cut"}
