@@ -10,6 +10,7 @@ Free context by summarizing the conversation with /compact
 Set compaction and context limits with /context 150k 200k
 See how much context is in use with /context
 Continue a saved chat with /resume
+Use /redraw 10000 or a larger number to see more of a long chat that looks cut off
 Start a new chat with /clear
 Go on where an interrupted answer stopped with /continue
 Name this chat with /title

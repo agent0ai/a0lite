@@ -468,6 +468,22 @@ def probe(args):
         box.echo("/model gpt")
         self.assertEqual((box.typed.get(), screen.getvalue().count("/model")), ("", 1))
 
+    def test_redraw_limits_only_the_current_replay(self):
+        chat = self.chat
+        texts = [f"{i}\n" for i in range(5001)]
+        chat.events[:] = [{"kind": "out", "text": text} for text in texts]
+        shown = []
+        with mock.patch.object(chat.ui, "clear") as clear, mock.patch.object(chat.box, "show", shown.append):
+            for command, count in (("/redraw 2", 2), ("/redraw", 5000), ("/redraw 10000", 5001)):
+                shown.clear()
+                asyncio.run(commands.run(command))
+                self.assertEqual(shown, texts[-count:])
+            clear.reset_mock()
+            for arg in ("0", "-1", "more", "1 2"):
+                with self.assertRaises(ValueError):
+                    chat.redraw(arg)
+            clear.assert_not_called()
+
     def test_a_window_with_a_new_width_gets_the_chat_drawn_again_once_it_rests(self):
         import extensions.input as box
 

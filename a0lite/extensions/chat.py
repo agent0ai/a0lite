@@ -23,6 +23,7 @@ from . import commands, session
 from . import input as box
 
 INPUTS = 10  # inputs kept in inputs.json
+REDRAW = 5000  # scrollback entries replayed by default
 UNITS = (("y", 31536000), ("mo", 2592000), ("w", 604800), ("d", 86400), ("h", 3600), ("m", 60), ("s", 1))
 
 meta: dict = {}  # the current chat: id, created, cwd, and what extensions keep there
@@ -286,10 +287,13 @@ def list_chats() -> None:
         ui.write(f"{id}  {text}{ui.CUT}")
 
 
-@command("redraw", "Clear the screen and draw the chat again")
+@command("redraw", f"Redraw recent scrollback: redraw [count], {REDRAW} entries by default")
 def redraw(args: str = "") -> None:
+    count = args or str(REDRAW)
+    if not count.isdecimal() or (limit := int(count)) < 1:
+        raise ValueError("Usage: redraw [positive number]")
     ui.clear()
-    for event in events:
+    for event in events[-limit:]:
         (box.echo if event["kind"] == "in" else box.show)(event["text"])
 
 
