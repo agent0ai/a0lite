@@ -1102,6 +1102,31 @@ for i in range(5):
             asyncio.run(agent.more(False))
         self.assertEqual(ask.await_args_list, [mock.call(config.prompt("compaction-midturn")), mock.call(config.prompt("compaction-replied"))])
 
+    def test_compaction_retries_broken_summaries_without_showing_or_keeping_the_pieces(self):
+        from extensions import agent, compact
+
+        self.config.save({"context": {"compact": 1}})
+        agent.keep({"role": "user", "content": "continue the task"})
+        asked = []
+
+        async def summary(messages, on_text):
+            asked.append(messages[:])
+            if len(asked) == 2:
+                return {"content": "whole handoff"}
+            on_text("partial handoff")
+            raise self.llm.Unavailable("WebSocket interrupted")
+
+        with mock.patch.object(self.llm, "complete", summary), contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(asyncio.run(agent.more(True)), [config.prompt("compaction-continue")])
+            self.assertEqual(asked[0], asked[1])
+            self.assertTrue(agent.messages[-1]["content"].endswith("whole handoff"))
+            previous = agent.messages[:]
+            with self.assertRaises(self.llm.Unavailable):
+                asyncio.run(compact.compact())
+        self.assertEqual(len(asked) - 2, agent.CUTS + 1)
+        self.assertEqual(agent.messages, previous)
+        self.assertNotIn("partial handoff", out.getvalue())
+
     def test_compaction_counts_tokens_and_starts_the_conversation_over(self):
         import extensions.agent as agent
         import extensions.chat as chat

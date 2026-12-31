@@ -69,8 +69,7 @@ async def summarize(instructions: str) -> None:
     was = size()
     agent.state("Compacting")
     ask = {"role": "user", "content": f"{prompt()}\n\n{instructions}".strip()}
-    reply = await llm.complete([*agent.messages, ask], lambda text: None)
-    agent.count(llm.usage)
+    reply = await agent.ask([*agent.messages, ask], internal=True)
     start = [agent.opening()] if agent.messages[0]["role"] == "system" else []  # the system prompt as things are now
     agent.restart([*start, {"role": "user", "content": summary(reply["content"])}])
     ui.write(f"Context compacted {ui.number(was)} to {ui.number(size())} tokens")

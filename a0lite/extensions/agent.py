@@ -198,24 +198,34 @@ async def work(job, *args):
             finished.set()
 
 
-async def respond() -> str:
-    """Ask the model, run the tools it calls, and ask it again until it answers without calling one."""
-    cuts = 0
-    while True:  # until the model answers without calling a tool
-        state("Thinking")
+@extensible
+async def ask(conversation: list[dict], *, internal: bool = False) -> dict:
+    """Retry a broken reply whole. Internal requests have no tools and their text stays private."""
+    for cuts in range(CUTS + 1):
         said = []
         try:
-            answer = await llm.complete(messages, lambda text: said.append(text) or stream(text), tools.schemas())
-        except BaseException as e:  # cut off: what arrived of the reply stays on screen, so it is kept too
-            if not (said and isinstance(e, llm.LOST) and (cuts := cuts + 1) <= CUTS):
-                if said:
+            if internal:
+                answer = await llm.complete(conversation, said.append)
+            else:
+                state("Thinking")
+                answer = await llm.complete(conversation, lambda text: said.append(text) or stream(text), tools.schemas())
+        except BaseException as e:
+            if not said or not isinstance(e, llm.LOST) or cuts == CUTS:
+                if said and not internal:
                     keep({"role": "assistant", "content": "".join(said)})
                 raise
-            say("".join(said))  # the connection broke: the piece stays on screen, and the whole reply is asked for again
+            if not internal:
+                say("".join(said))
             llm.waiting(e)
-            continue
-        cuts = 0
-        count(llm.usage)
+        else:
+            count(llm.usage)
+            return answer
+
+
+async def respond() -> str:
+    """Ask the model, run the tools it calls, and ask it again until it answers without calling one."""
+    while True:  # until the model answers without calling a tool
+        answer = await ask(messages)
         keep(answer)
         if answer["content"]:
             say(answer["content"])
