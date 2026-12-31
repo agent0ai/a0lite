@@ -470,11 +470,11 @@ def probe(args):
 
     def test_redraw_limits_only_the_current_replay(self):
         chat = self.chat
-        texts = [f"{i}\n" for i in range(5001)]
+        texts = [f"{i}\n" for i in range(1001)]
         chat.events[:] = [{"kind": "out", "text": text} for text in texts]
         shown = []
         with mock.patch.object(chat.ui, "clear") as clear, mock.patch.object(chat.box, "show", shown.append):
-            for command, count in (("/redraw 2", 2), ("/redraw", 5000), ("/redraw 10000", 5001)):
+            for command, count in (("/redraw 2", 2), ("/redraw", 1000), ("/redraw 10000", 1001)):
                 shown.clear()
                 asyncio.run(commands.run(command))
                 self.assertEqual(shown, texts[-count:])

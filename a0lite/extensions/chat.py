@@ -23,7 +23,7 @@ from . import commands, session
 from . import input as box
 
 INPUTS = 10  # inputs kept in inputs.json
-REDRAW = 5000  # scrollback entries replayed by default
+REDRAW = 1000  # scrollback entries replayed by default
 UNITS = (("y", 31536000), ("mo", 2592000), ("w", 604800), ("d", 86400), ("h", 3600), ("m", 60), ("s", 1))
 
 meta: dict = {}  # the current chat: id, created, cwd, and what extensions keep there
