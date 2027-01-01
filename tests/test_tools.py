@@ -888,6 +888,19 @@ class ToolsTest(unittest.IsolatedAsyncioTestCase):
         await goal.set_goal("next task")
         self.assertEqual(goal.describe(), "Goal active: next task")
 
+    async def test_multiline_goal_confirmation_matches_the_status_line(self):
+        from extensions import chat, statusline
+        from plugins.a0lite.goal.extensions import goal
+
+        chat.new()
+        self.addCleanup(chat.end)
+        text = "Review the code and docs.\nLook for inconsistencies."
+        with mock.patch.object(goal, "ask"):
+            await goal.set_goal(text)
+        self.assertEqual(self.written[-1], ("Goal active: Review the code and docs. Loo…",))
+        self.assertEqual(statusline.items()["goal"].text, "◎ Active: Review the code and docs. Loo…")
+        self.assertEqual(goal.goal()["text"], text)
+
     async def test_goal_edit_uses_literal_text_in_a_dialog(self):
         from extensions import chat, paste
         from plugins.a0lite.goal.extensions import goal
@@ -897,6 +910,10 @@ class ToolsTest(unittest.IsolatedAsyncioTestCase):
         ask = self.enterContext(mock.patch.object(goal, "ask"))
         text = "line\n" * 300
         await goal.set_goal("fix: " + paste.mark(text))
+        self.assertEqual(self.written[-1], ("Goal active: fix: line line line line line…",))
+        self.assertEqual(len(paste.pastes), 1)  # a confirmation is not another paste
+        await goal.set_goal("status")
+        self.assertEqual(self.written[-1], ("Goal active: fix: " + text,))
         paste.pastes.clear()  # the text must survive a restart
         await goal.set_goal("pause")
         before = goal.goal().copy()

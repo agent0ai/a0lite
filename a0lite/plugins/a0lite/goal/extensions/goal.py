@@ -42,11 +42,15 @@ def limit() -> int:
     return config.load().get("goal", {}).get("limit", LIMIT)
 
 
+def preview() -> str:
+    return paste.preview(goal().get("text", ""), 30)
+
+
 def describe(*, compact: bool = False) -> str:
     if not goal():
         return "No goal"
-    text = goal()["text"]
-    return f"Goal {goal()['state']}: {paste.shorten(text) if compact else text}"
+    text = preview() if compact else goal()["text"]
+    return f"Goal {goal()['state']}: {text}"
 
 
 def reset() -> None:
@@ -111,9 +115,8 @@ def duration(call: Call) -> None:
 
 @after("extensions.statusline.items", order=1)  # behind the title
 def show(call: Call) -> None:
-    text, state = goal().get("text", ""), goal().get("state", "")
-    short = " ".join(text.split())[:30] + "…" * (len(text) > 30)
-    call.result["goal"] = Item(text and f"◎ {state.capitalize()}: {short}", "Goal")
+    text = preview()
+    call.result["goal"] = Item(text and f"◎ {goal()['state'].capitalize()}: {text}", "Goal")
 
 
 @command("goal", "Keep the agent working on a goal: goal <text>", options=OPTIONS)

@@ -35,15 +35,15 @@ box.KEYS["\x16"] = "paste"  # Ctrl+V
 box.KEYS["\x1b[200~\x1b[201~"] = "paste"  # a terminal paste that carries no text
 
 
-def preview(text: str) -> str:
-    """One printable line, at most 25 characters including the ellipsis."""
+def preview(text: str, limit: int = 25) -> str:
+    """One printable line. Stop as soon as the preview needs an ellipsis."""
     start = ""
     for char in text:
         if char == " " or not char.isprintable():
             if start and not start.endswith(" "):
                 start += " "
-        elif len(start) >= 25:
-            return start[:24].rstrip() + "…"
+        elif len(start) >= limit:
+            return start[:limit - 1].rstrip() + "…"
         else:
             start += char
     return start.rstrip()
