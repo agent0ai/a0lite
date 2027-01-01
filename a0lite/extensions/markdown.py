@@ -55,13 +55,26 @@ def wrapped(text: str, width: int, first: str = "", rest: str | None = None) -> 
     return [(rest if index else first) + text[a:b].rstrip() for index, (a, b) in enumerate(spans)]
 
 
+def cells(line: str) -> list[str]:
+    """Split a table row at unescaped pipes outside inline code."""
+    line = line.strip().removeprefix("|")
+    row, start = [], 0
+    for found in re.finditer(r"`[^`]+`|\\[\\|]|\|", line):
+        if found[0] == "|":
+            row.append(line[start:found.start()])
+            start = found.end()
+    if start < len(line) or not row:
+        row.append(line[start:])
+    return [cell.strip().replace(r"\|", "|") for cell in row]
+
+
 def table(lines: list[str], width: int) -> list[str]:
     """A table with its columns aligned, the cells broken into rows where it is wider than `width`.
 
     Columns give way down to NARROW; a table that still does not fit is written record by record,
     every cell beside the head of its column.
     """
-    grid = [[cell.strip() for cell in line.strip().strip("|").split("|")] for line in lines]
+    grid = [cells(line) for line in lines]
     head, count = [each(plain(cell), "highlight", bold=True) for cell in grid[0]], len(grid[0])
     body = [[inline(cell) for cell in (row + [""] * count)[:count]] for row in grid[2:]]
     widths = [max(1, *(box.cells(row[column]) for row in [head, *body])) for column in range(count)]

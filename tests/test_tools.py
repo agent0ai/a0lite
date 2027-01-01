@@ -812,6 +812,7 @@ class ToolsTest(unittest.IsolatedAsyncioTestCase):
                 await kernel.turn
             self.assertEqual((steer.paused, goal.goal()["state"], steer.queued), (None, "paused", ["later"]))
 
+    @mock.patch("sys.stdout.isatty", lambda: False)
     async def test_markdown_becomes_rows(self):
         import extensions.markdown as markdown
 
@@ -826,6 +827,16 @@ class ToolsTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(markdown.render("- one two three", 10), ("• one two", "  three"))
         narrow = markdown.render("| Name | Words |\n|---|---|\n| first | " + "word " * 6 + "|", 15)  # no room for columns
         self.assertEqual(narrow[:3], ("Name   first", "Words  word", "       word"))
+
+    @mock.patch("sys.stdout.isatty", lambda: False)
+    async def test_literal_pipes_in_table_cells(self):
+        import extensions.markdown as markdown
+
+        for union in (r"int\|float", "int|float"):
+            text = f"| Parameter | Supported |\n|---|---|\n| `vars:var<{union}>[]` | yes |"
+            self.assertEqual(markdown.render(text, 40)[-1], "vars:var<int|float>[]  yes")
+        text = "| A\\|B | C |\n|---|---|\n" r"| x\|y | z\|"
+        self.assertEqual(markdown.render(text, 40)[::2], ("A|B  C", "x|y  z|"))
 
     async def test_transcript_names_every_part(self):
         import extensions.agent as agent
