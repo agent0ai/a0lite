@@ -69,7 +69,7 @@ $A0LITE params providers/openrouter/models/org/model-1.5/body/seed=7    # for an
 
 ## Messages from outside
 
-`$A0LITE message <text>` puts a message into this conversation without adding a source label. While you are answering you get it behind the tool calls that run; with `--queue` only when your turn is done. While you are idle it starts a new turn. Quote free text as one argument. To send text beginning with an option, use `message -- <text>` or `message --wait -- <text>`. Use `goal -- <text>` for a literal goal like `pause`.
+`$A0LITE message <text>` puts a message into this conversation without adding a source label. It joins after running tools, or starts a turn if idle. `--queue` waits for the turn to end and any unfinished goal to finish or be cleared. Quote free text as one argument. To send text beginning with an option, use `message -- <text>` or `message --wait -- <text>`. Use `goal -- <text>` for a literal goal like `pause`.
 
 Use it to be told of something you would otherwise have to keep checking: leave a script running that watches, and have it call you when there is news.
 

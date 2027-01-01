@@ -38,6 +38,10 @@ def goal() -> dict:
     return chat.meta.get("goal", {})
 
 
+def unfinished() -> bool:
+    return goal().get("state") not in (None, "finished")
+
+
 def limit() -> int:
     return config.load().get("goal", {}).get("limit", LIMIT)
 
@@ -51,6 +55,10 @@ def describe(*, compact: bool = False) -> str:
         return "No goal"
     text = preview() if compact else goal()["text"]
     return f"Goal {goal()['state']}: {text}"
+
+
+def finished() -> str:
+    return f"Goal finished in {chat.age(goal().get('elapsed', 0))}"
 
 
 def reset() -> None:
@@ -80,7 +88,7 @@ def progress(call: Call) -> None:
 def ask() -> None:
     """Have the agent work on the goal for another round: when it is active, and nothing else is going on or comes first."""
     global rounds, idle
-    if goal().get("state") != "active" or wait.timer or steer.waiting or steer.queued:
+    if goal().get("state") != "active" or wait.timer or steer.waiting:
         return
     if idle >= STALLED or rounds >= limit():
         put("paused")
@@ -92,11 +100,24 @@ def ask() -> None:
     chat.start(kernel.answer(config.prompt("goal").replace("{goal}", goal()["text"])), turn=True)
 
 
+@before("extensions.agent.turn")
+def remember(call: Call) -> None:
+    call._extras["goal.previous"] = goal()
+
+
 @after("extensions.agent.turn")
 def watch(call: Call) -> None:
     """An interrupted or failed turn pauses the goal."""
+    if goal().get("state") == "finished" and goal() != call._extras["goal.previous"]:
+        return ui.write(ui.paint(finished(), "muted"))
     if call.exception and goal().get("state") == "active":
         put("paused")
+
+
+@after("extensions.steer.queue_held")
+def hold(call: Call) -> None:
+    if unfinished():
+        call.result = True
 
 
 @before("extensions.steer.advance")
@@ -134,6 +155,7 @@ async def set_goal(args: str = "") -> None:
     if word in WORDS and not goal():
         raise RuntimeError("There is no goal")
 
+    was_unfinished = unfinished()
     text = ""
     if word == "edit":
         if not box.asking():
@@ -143,7 +165,7 @@ async def set_goal(args: str = "") -> None:
         if not text or not text.strip() or text == current:
             return
     elif word not in WORDS:
-        if action != "set" and goal() and goal()["state"] != "finished":
+        if action != "set" and was_unfinished:
             raise RuntimeError("A goal already exists. Use 'goal' to inspect it or 'goal set <text>' to replace it.")
         text = paste.expand_text(literal(value if action == "set" else word))
         if not text.strip():
@@ -154,6 +176,12 @@ async def set_goal(args: str = "") -> None:
     else:
         reset()
         put("active", text)
-    agent.note(f"/goal {word}", describe(compact=True) if goal() else "Goal cleared")
+    result = describe(compact=True) if goal() else "Goal cleared"
+    if word == "finish" and not kernel.busy():
+        result = f"{finished()}: {preview()}"
+    agent.note(f"/goal {word}", result)
     if not kernel.busy():
-        ask()
+        if was_unfinished and word in ("finish", "clear"):
+            steer.advance()
+        elif goal().get("state") == "active":
+            ask()

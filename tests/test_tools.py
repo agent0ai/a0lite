@@ -383,6 +383,13 @@ class ToolsTest(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(last.background)
             self.assertEqual(background.ended(), [])
 
+    async def drain(self, chat):
+        """Wait through turns that schedule more turns."""
+        while chat.tasks:
+            done, _ = await asyncio.wait(chat.tasks)
+            for task in done:
+                task.result()
+
     async def test_background_result_does_not_hide_goal_progress(self):
         from extensions import chat, llm
         from plugins.a0lite.goal.extensions import goal
@@ -397,8 +404,7 @@ class ToolsTest(unittest.IsolatedAsyncioTestCase):
             self.agent, "more", side_effect=lambda calls: [notice] if calls else []
         ):
             await goal.set_goal("Check the results")
-            while chat.tasks:
-                await asyncio.gather(*chat.tasks)
+            await self.drain(chat)
         self.assertEqual((goal.rounds, goal.goal()["state"]), (4, "paused"))  # idle, tool, idle, idle
 
     async def test_idle_background_wakes_once_per_hour_instead_of_goal_rounds(self):
@@ -753,34 +759,54 @@ class ToolsTest(unittest.IsolatedAsyncioTestCase):
             target.reset("/goal Check the results")
             self.assertEqual(box.hints(target)[0], "⇥ Queue")
             box.press(target, "tab")
-            box.press(box.Box("/goal pause"), "tab")
+            box.press(box.Box("/goal Report"), "tab")
             await steer.message("--queue /goal clear")
             self.assertEqual((target.text, goal.goal()), ("", {}))
-            self.assertEqual(steer.queued, ["/goal Check the results", "/goal pause", "/goal clear"])
-        with mock.patch.object(box, "echo"), mock.patch.object(self.agent, "respond", mock.AsyncMock()):
-            await kernel.answer("first")
-            while chat.tasks:
-                await asyncio.gather(*chat.tasks)
-        self.assertEqual((goal.describe(), goal.rounds, steer.queued), ("Goal paused: Check the results", 0, []))
-        self.assertEqual([m["content"] for m in self.agent.messages if m["role"] == "user"], ["first", "/goal clear"])
+            self.assertEqual(steer.queued, ["/goal Check the results", "/goal Report", "/goal clear"])
 
-    async def test_queued_command_does_not_strand_the_goal(self):
-        from core import kernel
+        turns = []
+
+        async def respond():
+            if goal.unfinished():
+                turns.append(goal.goal()["text"])
+                if goal.rounds == 2:
+                    await goal.set_goal("finish")
+            else:
+                turns.append(self.agent.messages[-1]["content"])
+
+        with mock.patch.object(box, "echo"), mock.patch.object(self.agent, "respond", respond):
+            await kernel.answer("first")
+            await self.drain(chat)
+        self.assertEqual(turns, ["first", "Check the results", "Check the results", "Report", "Report", "/goal clear"])
+        self.assertEqual((goal.describe(), steer.queued), ("Goal finished: Report", []))
+
+    async def test_unfinished_goal_holds_the_queue_even_between_turns(self):
         from extensions import chat, steer
         from plugins.a0lite.goal.extensions import goal
 
         chat.new()
         self.addCleanup(chat.end)
-        with mock.patch.object(kernel, "busy", return_value=True):
-            steer.box.press(steer.box.Box("/goal Check the results"), "tab")
-            steer.box.press(steer.box.Box("/goal"), "tab")
-        with mock.patch.object(self.agent, "respond", mock.AsyncMock()):
-            await kernel.answer("first")
-            while chat.tasks:
-                await asyncio.gather(*chat.tasks)
-        self.assertEqual((goal.rounds, goal.goal()["state"]), (2, "paused"))
+        self.enterContext(mock.patch.object(steer.session, "server"))
+        self.enterContext(mock.patch.object(steer.box, "echo"))
+        self.enterContext(mock.patch.object(self.agent, "respond", mock.AsyncMock()))
+        await goal.set_goal("Check the results")
+        await steer.message("--queue later")
+        await self.drain(chat)
+        self.assertEqual((goal.rounds, goal.goal()["state"], steer.queued), (2, "paused", ["later"]))
+        steer.box.press(steer.box.Box(), "f4")
+        await self.drain(chat)
+        self.assertEqual(self.agent.messages[-1]["content"], "later")
+        await goal.set_goal("fail")
+        await steer.message("--queue after")
+        steer.box.press(steer.box.Box("last"), "tab")
+        await steer.message("now")
+        await self.drain(chat)
+        self.assertEqual(steer.queued, ["after", "last"])
+        await goal.set_goal("finish")
+        await self.drain(chat)
+        self.assertEqual([m["content"] for m in self.agent.messages[-3:]], ["now", "after", "last"])
 
-    async def test_queued_turn_precedes_the_goal_and_interruption_stops_both(self):
+    async def test_late_steering_precedes_the_goal_and_interruption_holds_the_queue(self):
         from core import kernel
         from extensions import chat, steer
         from plugins.a0lite.goal.extensions import goal
@@ -790,7 +816,8 @@ class ToolsTest(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(chat.end)
         await kernel.start()
         chat.meta["goal"] = {"text": "finish", "state": "active"}
-        steer.queued.extend(["next", "later"])
+        steer.waiting.append("next")
+        steer.queued.append("later")
         started = asyncio.Event()
 
         async def work(job):
@@ -811,6 +838,9 @@ class ToolsTest(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(asyncio.CancelledError):
                 await kernel.turn
             self.assertEqual((steer.paused, goal.goal()["state"], steer.queued), (None, "paused", ["later"]))
+            await goal.set_goal("clear")
+            await self.drain(chat)
+            self.assertEqual(self.agent.messages[-1]["content"], "later")
 
     @mock.patch("sys.stdout.isatty", lambda: False)
     async def test_markdown_becomes_rows(self):
@@ -949,6 +979,7 @@ class ToolsTest(unittest.IsolatedAsyncioTestCase):
             progress.count({"prompt_tokens": 2300, "completion_tokens": 40})
             self.assertRegex(progress.rows()[-1], r" ↻1 ↑2\.3K ↓40 ◎1h 35m$")
             await goal.set_goal("finish")
+            self.assertEqual(self.written[-1], ("Goal finished in 1h 35m: pause the old cron job",))
             self.assertEqual(goal.describe(), "Goal finished: pause the old cron job")
             self.assertEqual(statusline.items()["goal"].text, "◎ Finished: pause the old cron job")
             self.assertNotIn("◎", progress.line("Thinking"))
@@ -956,10 +987,17 @@ class ToolsTest(unittest.IsolatedAsyncioTestCase):
             await goal.set_goal("resume")
             self.assertEqual(goal.goal()["state"], "active")
             self.assertRegex(progress.line("Working"), r" ◎1h 35m$")
+            progress.end()
+            clock.return_value += 60
+            with mock.patch.object(self.agent, "respond", mock.AsyncMock(side_effect=lambda: goal.put("finished"))):
+                await self.agent.turn("go")
+                self.assertIn("✔ Done", self.written[-2][0])
+                self.assertEqual(self.written[-1], ("Goal finished in 1h 36m",))
+                await self.agent.turn("next")
+                self.assertEqual(self.written.count(("Goal finished in 1h 36m",)), 1)
             await goal.set_goal("clear")
             self.assertEqual(goal.goal(), {})
             self.assertEqual(statusline.items()["goal"].text, "")
-            progress.end()
             with self.assertRaisesRegex(RuntimeError, "There is no goal"):
                 await goal.set_goal("pause")
             await goal.set_goal('"pause"')
@@ -970,5 +1008,5 @@ class ToolsTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(goal.goal()["state"], "paused")  # a turn that fails is not followed by another round
             await goal.set_goal("clear")
         self.agent.messages.clear()
-        self.assertEqual(asked, ["active", "finished", "active", None, "active", None])
+        self.assertEqual(asked, ["active", "active", "active"])
         chat.meta.clear()

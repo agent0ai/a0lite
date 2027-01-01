@@ -1,7 +1,7 @@
 """Steering: messages entered while a message is being answered.
 
 Enter sends one into the turn: it joins the conversation behind the results of the tools that run,
-without interrupting anything. Tab completes or queues the input, commands included, for after this turn.
+without interrupting anything. Tab completes or queues the input, commands included, for later.
 Both lists are shown above the input box, and four keys move what is in them.
 """
 
@@ -16,7 +16,7 @@ from . import agent, chat, session
 from . import input as box
 
 waiting: list[str] = []  # join the turn behind its next tool calls
-queued: list[str] = []  # sent when the turn is done
+queued: list[str] = []  # sent after a successful turn unless held
 sending_now = False  # F2 is interrupting the turn, not stopping its commands
 paused: asyncio.Event | None = None  # set when a turn that is asked to pause may go on
 LISTS = (("Sent after next tool call (F2 send immediately, F3 edit):", waiting), ("Queued messages (F4 send now, F5 edit):", queued))
@@ -76,12 +76,20 @@ async def send(text: str, interrupt: bool = False) -> None:
         ui.fail(error)
 
 
+@extensible
+def queue_held() -> bool:
+    """Whether queued inputs must wait even between turns."""
+    return False
+
+
 @box.on("enter")
 @box.on("tab")
 def enter(target: box.Box, key: str) -> bool:
     """Tab queues what it cannot complete. Enter still runs commands immediately."""
     text = target.text.strip()
-    if target.label or target.choices is not None or not text or not kernel.busy():
+    if target.label or target.choices is not None or not text:
+        return False
+    if not kernel.busy() and not (key == "tab" and queue_held()):
         return False
     if target.text.startswith("/"):
         if key == "enter":
@@ -111,6 +119,8 @@ def move(target: box.Box, key: str) -> bool:
                 chat.start(execute(item, now=True))
             else:
                 add(item)
+        if waiting and not kernel.busy():
+            advance()
     elif key != "f2" and not target.label:
         target.edit(0, len(target.text), "\n\n".join([*take(waiting if key == "f3" else queued), *[text] * bool(text)]))
     return True
@@ -150,13 +160,13 @@ def pause_now(args: str) -> None:
         pause()
 
 
-OPTIONS = {"--queue": "Send after the current turn", "--wait": "Wait for the final answer"}
+OPTIONS = {"--queue": "Send after the current task", "--wait": "Wait for the final answer"}
 
 
 @command("message", "Send a message: message [option] <text>", options=OPTIONS)
 @extensible
 async def message(args: str) -> None:
-    """Deliver now or after this turn. With --wait, run one turn and return its answer."""
+    """Deliver now or queue for later. With --wait, run one turn and return its answer."""
     flag, _, rest = args.partition(" ")
     text = (rest if flag in OPTIONS else args).strip()
     if (flag in OPTIONS and text.partition(" ")[0] in OPTIONS) or not (text := literal(text)):
@@ -165,8 +175,10 @@ async def message(args: str) -> None:
         return await agent.prompt(text)
     if not session.server:
         raise ValueError("Use message inside a session or message --wait <text> to start one")
-    if kernel.busy():
-        (queued.append if flag == "--queue" else add)(text)
+    if flag == "--queue" and (kernel.busy() or queue_held()):
+        queued.append(text)
+    elif kernel.busy():
+        add(text)
     else:
         chat.start(send(text), turn=True)
 
@@ -213,7 +225,7 @@ def follow(call: Call) -> None:
 @extensible
 def advance() -> None:
     """Give late messages priority, then take one queued input."""
-    if waiting or queued:
+    if waiting or (queued and not queue_held()):
         text = "\n\n".join(take(waiting)) or queued.pop(0)
         chat.start(execute(text) if isinstance(text, QueuedCommand) else send(text), turn=True)
 
@@ -247,6 +259,7 @@ def show(call: Call) -> None:
 @after("extensions.input.hints")
 def hint(call: Call) -> None:
     target = call.args[0]
-    if call.result and kernel.busy():
-        typed = target.text.strip()
-        call.result[:] = ["⇥ Queue", *call.result] if typed else ["F6 Resume" if paused else "F6 Pause", "F7 Stop", *call.result]
+    if call.result and target.text.strip() and (kernel.busy() or queue_held()):
+        call.result.insert(0, "⇥ Queue")
+    elif call.result and kernel.busy():
+        call.result[:0] = ["F6 Resume" if paused else "F6 Pause", "F7 Stop"]
