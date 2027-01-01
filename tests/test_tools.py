@@ -396,7 +396,7 @@ class ToolsTest(unittest.IsolatedAsyncioTestCase):
         with mock.patch.object(llm, "complete", side_effect=replies), mock.patch.object(
             self.agent, "more", side_effect=lambda calls: [notice] if calls else []
         ):
-            goal.set_goal("Check the results")
+            await goal.set_goal("Check the results")
             while chat.tasks:
                 await asyncio.gather(*chat.tasks)
         self.assertEqual((goal.rounds, goal.goal()["state"]), (4, "paused"))  # idle, tool, idle, idle
@@ -850,6 +850,58 @@ class ToolsTest(unittest.IsolatedAsyncioTestCase):
         self.assertRegex(show.call_args.args[0], r"^\nUser \d{4}-\d\d-\d\d \d\d:\d\d:\d\d\nmore$")  # with the time it was kept
         agent.messages.clear()
 
+    async def test_unfinished_goal_needs_explicit_replacement(self):
+        from extensions import chat
+        from plugins.a0lite.goal.extensions import goal
+
+        chat.new()
+        self.addCleanup(chat.end)
+        ask = self.enterContext(mock.patch.object(goal, "ask"))
+        await goal.set_goal("status")
+        self.assertEqual(self.written[-1], ("No goal",))
+        await goal.set_goal("original")
+        for action in ("resume", "pause", "fail"):
+            await goal.set_goal(action)
+            before = goal.goal().copy()
+            ask.reset_mock()
+            await goal.set_goal("status")
+            self.assertEqual(self.written[-1], (goal.describe(),))
+            for text in ("inspect", "other task", "-- pause", "set", 'set ""'):
+                with self.assertRaisesRegex(RuntimeError, "goal set <text>"):
+                    await goal.set_goal(text)
+            self.assertEqual(goal.goal(), before)
+            ask.assert_not_called()
+        await goal.set_goal("set pause")
+        self.assertEqual(goal.describe(), "Goal active: pause")
+        await goal.set_goal("finish")
+        await goal.set_goal("next task")
+        self.assertEqual(goal.describe(), "Goal active: next task")
+
+    async def test_goal_edit_uses_literal_text_in_a_dialog(self):
+        from extensions import chat, paste
+        from plugins.a0lite.goal.extensions import goal
+
+        chat.new()
+        self.addCleanup(chat.end)
+        ask = self.enterContext(mock.patch.object(goal, "ask"))
+        text = "line\n" * 300
+        await goal.set_goal("fix: " + paste.mark(text))
+        paste.pastes.clear()  # the text must survive a restart
+        await goal.set_goal("pause")
+        before = goal.goal().copy()
+        ask.reset_mock()
+        self.enterContext(mock.patch.object(goal.box, "asking", return_value=True))
+        dialog = self.enterContext(mock.patch.object(goal.box, "run", side_effect=[None, " ", before["text"], "clear"]))
+        for _ in range(3):
+            await goal.set_goal("edit")
+            self.assertEqual(goal.goal(), before)
+        ask.assert_not_called()
+        await goal.set_goal("edit")
+        field = dialog.call_args.args[0]
+        self.assertEqual((field.label, field.text, field.cursor), ("Edit goal", "fix: " + text, len("fix: " + text)))
+        self.assertEqual(goal.describe(), "Goal active: clear")
+        ask.assert_called_once()
+
     @mock.patch("sys.stdout.isatty", lambda: False)
     async def test_goal_is_set_rested_and_cleared_by_one_command(self):
         from extensions import chat, progress, statusline
@@ -860,7 +912,7 @@ class ToolsTest(unittest.IsolatedAsyncioTestCase):
         clock.return_value = 1000
         asked = []
         with mock.patch.object(goal, "ask", lambda: asked.append(goal.goal().get("state"))):
-            goal.set_goal("pause the old cron job")  # more than the word: a text
+            await goal.set_goal("pause the old cron job")  # more than the word: a text
             self.assertEqual(goal.goal(), {"text": "pause the old cron job", "state": "active", "started": 1000})
             self.assertEqual(statusline.items()["goal"].text, "◎ Active: pause the old cron job")
             clock.return_value += 5700
@@ -868,26 +920,27 @@ class ToolsTest(unittest.IsolatedAsyncioTestCase):
             progress.state("Thinking")
             progress.count({"prompt_tokens": 2300, "completion_tokens": 40})
             self.assertRegex(progress.rows()[-1], r" ↻1 ↑2\.3K ↓40 ◎1h 35m$")
-            goal.set_goal("finish")
+            await goal.set_goal("finish")
             self.assertEqual(goal.describe(), "Goal finished: pause the old cron job")
             self.assertEqual(statusline.items()["goal"].text, "◎ Finished: pause the old cron job")
             self.assertNotIn("◎", progress.line("Thinking"))
             clock.return_value += 3600
-            goal.set_goal("resume")
+            await goal.set_goal("resume")
             self.assertEqual(goal.goal()["state"], "active")
             self.assertRegex(progress.line("Working"), r" ◎1h 35m$")
-            goal.set_goal("clear")
+            await goal.set_goal("clear")
             self.assertEqual(goal.goal(), {})
             self.assertEqual(statusline.items()["goal"].text, "")
             progress.end()
-            self.assertRaisesRegex(RuntimeError, "There is no goal", goal.set_goal, "pause")
-            goal.set_goal('"pause"')
+            with self.assertRaisesRegex(RuntimeError, "There is no goal"):
+                await goal.set_goal("pause")
+            await goal.set_goal('"pause"')
             self.assertEqual(goal.goal(), {"text": "pause", "state": "active", "started": clock.return_value})
             with mock.patch.object(self.agent.llm, "complete", mock.AsyncMock(side_effect=RuntimeError("no model"))):
                 with self.assertRaisesRegex(RuntimeError, "no model"):
                     await self.agent.turn("go")
             self.assertEqual(goal.goal()["state"], "paused")  # a turn that fails is not followed by another round
-            goal.set_goal("clear")
+            await goal.set_goal("clear")
         self.agent.messages.clear()
         self.assertEqual(asked, ["active", "finished", "active", None, "active", None])
         chat.meta.clear()

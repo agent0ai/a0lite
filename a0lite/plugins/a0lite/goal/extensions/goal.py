@@ -10,18 +10,20 @@ from core import config, kernel, ui
 from core.commands import command, literal
 from core.extensions import Call, after, before, extensible
 
-from extensions import agent, background, chat, session, steer, wait
+from extensions import agent, background, chat, paste, steer, wait
 from extensions import input as box
 from extensions.statusline import Item
 
 RESTS = {"pause": "paused", "finish": "finished", "fail": "failed"}  # what the agent or the user ends the work with
-WORDS = (*RESTS, "resume", "clear", "edit")  # the whole argument is one of them, or it is the text of a goal
+WORDS = (*RESTS, "resume", "clear", "edit")  # commands that need an existing goal
 OPTIONS = {
+    "status": "Show the goal and its state",
+    "set": "Set or replace the goal: set <text>",
     "pause": "Let the goal rest until it is resumed",
     "resume": "Work on the goal again",
     "finish": "The goal is reached",
     "fail": "The goal cannot be reached",
-    "edit": "Put the goal into the input box to change it",
+    "edit": "Edit the goal text",
     "clear": "Take the goal away",
     "limit": "Rounds in a row after which the goal is paused: limit <rounds>",
 }
@@ -40,8 +42,11 @@ def limit() -> int:
     return config.load().get("goal", {}).get("limit", LIMIT)
 
 
-def describe() -> str:
-    return f"Goal {goal()['state']}: {goal()['text']}" if goal() else "No goal"
+def describe(*, compact: bool = False) -> str:
+    if not goal():
+        return "No goal"
+    text = goal()["text"]
+    return f"Goal {goal()['state']}: {paste.shorten(text) if compact else text}"
 
 
 def reset() -> None:
@@ -112,27 +117,40 @@ def show(call: Call) -> None:
 
 
 @command("goal", "Keep the agent working on a goal: goal <text>", options=OPTIONS)
-def set_goal(args: str = "") -> None:
-    word, amount = args.strip(), args.strip().removeprefix("limit ").strip()
+async def set_goal(args: str = "") -> None:
     if not chat.meta:
         raise RuntimeError("There is no chat to give a goal outside a session")
-    if not word:
+    word = args.strip()
+    if word in ("", "status"):
         return ui.write(describe())
-    if word.startswith("limit ") and amount.isdigit():
-        config.save({"goal": {"limit": int(amount)}})
-        return agent.note(f"/goal {word}", f"A goal is paused after {amount} rounds in a row")
+    action, _, value = word.partition(" ")
+    value = value.strip()
+    if action == "limit" and value.isdigit():
+        config.save({"goal": {"limit": int(value)}})
+        return agent.note(f"/goal {word}", f"A goal is paused after {value} rounds in a row")
     if word in WORDS and not goal():
         raise RuntimeError("There is no goal")
-    if word == "edit":  # the goal comes into the input box as the command that sets it
-        if session.local():
-            box.boxes[0].edit(0, len(box.boxes[0].text), "/goal " + goal()["text"])
-            box.draw(box.boxes[-1])
-        return None
-    if word not in (*RESTS, "clear"):  # a text is a new goal; it and a resumed one are worked on from now
-        reset()
-        put("active", "" if word == "resume" else literal(word))
-    else:
+
+    text = ""
+    if word == "edit":
+        if not box.asking():
+            raise RuntimeError("Editing a goal needs an interactive session")
+        current = goal()["text"]
+        text = await box.run(box.Box(current, label="Edit goal", cursor=len(current)))
+        if not text or not text.strip() or text == current:
+            return
+    elif word not in WORDS:
+        if action != "set" and goal() and goal()["state"] != "finished":
+            raise RuntimeError("A goal already exists. Use 'goal' to inspect it or 'goal set <text>' to replace it.")
+        text = paste.expand_text(literal(value if action == "set" else word))
+        if not text.strip():
+            raise RuntimeError("Usage: goal set <text>")
+
+    if word in (*RESTS, "clear"):
         put(RESTS.get(word, ""))
-    agent.note(f"/goal {word}", describe() if goal() else "Goal cleared")
+    else:
+        reset()
+        put("active", text)
+    agent.note(f"/goal {word}", describe(compact=True) if goal() else "Goal cleared")
     if not kernel.busy():
         ask()

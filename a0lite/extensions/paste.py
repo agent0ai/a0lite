@@ -87,12 +87,26 @@ def upload(image: bytes) -> Path:
     return file
 
 
+def shorten(text: str) -> str:
+    return mark(text) if len(text) > LONG[0] or text.count("\n") > LONG[1] else text
+
+
+@extensible
+def expand_text(text: str) -> str:
+    """Resolve text pastes before saving or editing input, leaving image markers alone."""
+    def replace(match):
+        value = pastes.get(match[0])
+        return value if isinstance(value, str) else match[0]
+
+    return MARK.sub(replace, text)
+
+
 @before("extensions.input.insert")
 def collapse(call: Call) -> None:
     """Pasted text that is long goes in as a marker."""
     target, text = call.args
-    if not target.label and (len(text) > LONG[0] or text.count("\n") > LONG[1]):  # dialogs take what is pasted as it is
-        call.args = (target, mark(text))
+    if not target.label:  # dialogs take what is pasted as it is
+        call.args = (target, shorten(text))
 
 
 @box.on("paste")

@@ -34,14 +34,14 @@ It runs inside this very session, which `$A0LITE_SESSION` names, and prints what
 | `statusline <item> ...` | Show these status items in this order and turn the others off |
 | `verbosity`, `verbosity <mode>` | How much of your tool calls the user sees: `minimal` none, `compact` a mark each, `default` the command, `preview` also the first lines of output |
 | `stop`, `pause` | Interrupt your own turn now, or hold it once the running tools are done until the user lets it go on |
-| `goal`, `goal finish \| fail \| pause` | The goal you are working on, if any; end it as reached or unreachable, or hold it to ask the user something |
+| `goal`, `goal status` | Show the goal and its state. Only `goal set <text>` replaces an unfinished goal from the shell |
 | `wait <minutes>` | Pause after this batch of tools. Resume automatically or on a message. Background terminals already notify on completion |
 | `cwd`, `cwd <path>` | The working directory of the session, or move the session to another one: A0 Lite reloads there, this chat goes on, and you are told the instructions that apply in the new place |
 | `message [--queue | --wait] <text>` | Send a message into this conversation from outside, see "Messages from outside" below |
 | `terminals`, `terminals kill <session> \| all` | Your terminal sessions that run a command, each with how long and what; end one or all, the one you call it from included: to end a session of yours use `reset` |
 | `sessions` | Ids of the running sessions |
 | `update check`, `update -y` | Whether a newer A0 Lite is released; install it and restart into it, this chat goes on. `update on \| off` sets whether a start looks for one. Update only when the user asks for it |
-| `goal finish`, `goal fail`, `goal pause` | Rest the goal the user gave you: done and checked, impossible, or you need the user. `goal` shows it |
+| `goal finish`, `goal fail`, `goal pause` | Rest the goal the user gave you: done and checked, impossible, or you need the user |
 | `reload` | Restart A0 Lite so that changed extensions, skills and prompts are loaded. This chat goes on: the call returns a note that it was reloaded, your shell sessions are reset, and you continue your turn |
 
 Refused while you are answering, as they would replace the conversation under your turn: `clear`, `new`, `resume <id>`, `compact`, `model <id>` and `provider <name>`. The user runs them between turns.
