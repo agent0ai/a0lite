@@ -1,6 +1,6 @@
 """Pastes: long text and images enter the input as short markers, and reach the model in full.
 
-`[Pasted 12kb]` stands for pasted text, `[Image]` for an image from the clipboard, which is kept as a
+`[Pasted 12kb: Hello…]` stands for pasted text, `[Image]` for an image from the clipboard, which is kept as a
 file of the chat. A marker is deleted as one piece.
 """
 
@@ -16,7 +16,6 @@ from core.extensions import Call, after, before, extensible
 from . import chat
 from . import input as box
 
-MARK = re.compile(r"\[(?:Pasted \d+kb|Image)(?: #\d+)?\]")
 LONG = (1000, 10)  # pasted text with more characters or more lines than this is collapsed
 CLIPBOARD = [  # commands that write the image in the clipboard to stdout as PNG; the first that does is used
     ["wl-paste", "--type", "image/png"],
@@ -36,12 +35,41 @@ box.KEYS["\x16"] = "paste"  # Ctrl+V
 box.KEYS["\x1b[200~\x1b[201~"] = "paste"  # a terminal paste that carries no text
 
 
+def preview(text: str) -> str:
+    """One printable line, at most 25 characters including the ellipsis."""
+    start = ""
+    for char in text:
+        if char == " " or not char.isprintable():
+            if start and not start.endswith(" "):
+                start += " "
+        elif len(start) >= 25:
+            return start[:24].rstrip() + "…"
+        else:
+            start += char
+    return start.rstrip()
+
+
+def markers() -> re.Pattern:
+    """Match whole markers literally: a preview can itself contain brackets."""
+    labels = "|".join(map(re.escape, pastes))
+    return re.compile(f"({labels})" if labels else r"(?!)")
+
+
 def mark(paste: str | Path) -> str:
     """Keep a paste and return the marker that stands for it, numbered from the second of its kind on:
     every further image, and every further text of the same size."""
     label = f"Pasted {max(1, len(paste.encode()) // 1024)}kb" if isinstance(paste, str) else "Image"
-    taken = sum(1 for marker, other in pastes.items() if marker.startswith(f"[{label}") and other != paste)
-    marker = f"[{label} #{taken + 1}]" if taken else f"[{label}]"
+    number = 1
+    for marker, other in pastes.items():
+        if other == paste:
+            return marker
+        if marker.startswith(f"[{label}"):
+            number += 1
+    if number > 1:
+        label += f" #{number}"
+    if isinstance(paste, str) and (start := preview(paste)):
+        label += f": {start}"
+    marker = f"[{label}]"
     pastes[marker] = paste
     return marker
 
@@ -98,7 +126,7 @@ def expand_text(text: str) -> str:
         value = pastes.get(match[0])
         return value if isinstance(value, str) else match[0]
 
-    return MARK.sub(replace, text)
+    return markers().sub(replace, text)
 
 
 @before("extensions.input.insert")
@@ -121,8 +149,8 @@ def image(target: box.Box, key: str) -> bool:
 @box.on("delete")
 def remove(target: box.Box, key: str) -> bool:
     """Backspace behind a marker and Delete ahead of one remove all of it."""
-    for found in MARK.finditer(target.text) if target.anchor is None else ():
-        if found[0] in pastes and target.cursor == (found.end() if key == "backspace" else found.start()):
+    for found in markers().finditer(target.text) if target.anchor is None else ():
+        if target.cursor == (found.end() if key == "backspace" else found.start()):
             target.edit(found.start(), found.end())
             return True
     return False
@@ -133,7 +161,7 @@ def expand(call: Call) -> None:
     """The model gets pasted text in place of its marker, and for an image the marker with its file,
     `[Image <path>]`, and the image right behind it, once."""
     parts, sent = [""], set()
-    for piece in re.split(f"({MARK.pattern})", call.result):
+    for piece in markers().split(call.result):
         paste = pastes.get(piece, piece)
         if isinstance(paste, str):
             parts[-1] += paste

@@ -959,7 +959,7 @@ for i in range(5):
             box.insert(field, text)
         box.press(field, "paste")
         box.insert(field, " now")
-        self.assertEqual(field.text, f"see [Pasted 2kb] and {shot}[Image] now")
+        self.assertEqual(field.text, f"see [Pasted 2kb: {'x' * 24}…] and {shot}[Image] now")
         file = chat.folder() / "uploads" / "1.png"
         self.assertEqual(file.read_bytes(), b"\x89PNG")
         picture = {"type": "image_url", "image_url": {"url": "data:image/png;base64,iVBORw=="}}
@@ -976,7 +976,23 @@ for i in range(5):
         self.assertEqual(field.text, f"see  and {shot} now")
         box.press(field, "paste")
         self.assertEqual(field.text, f"see  and {shot}[Image #2] now")
-        self.assertEqual([paste.mark("x" * 3000), paste.mark("y" * 3000)], ["[Pasted 2kb]", "[Pasted 2kb #2]"])
+        self.assertEqual(paste.mark("y" * 3000), f"[Pasted 2kb #2: {'y' * 24}…]")
+
+    def test_paste_previews_keep_the_original_text_distinct(self):
+        from extensions import agent, paste
+
+        text = " \r\nHello,\t now   we\nwill do something " + "x" * 1100
+        first, second = paste.shorten(text), paste.shorten(text + "!")
+        self.assertEqual(first, "[Pasted 1kb: Hello, now we will do so…]")
+        self.assertEqual(second, "[Pasted 1kb #2: Hello, now we will do so…]")
+        self.assertEqual(paste.shorten(text), first)
+        self.assertEqual(agent.content(first + second), text + text + "!")
+        self.assertEqual(paste.preview("x" * 25 + "  \n"), "x" * 25)
+        self.assertEqual(paste.preview("\t \n"), "")
+        lines = "\n" * 12 + "[a].* [b]  \t "
+        marker = paste.shorten(lines)
+        self.assertEqual(marker, "[Pasted 1kb #3: [a].* [b]]")
+        self.assertEqual(paste.expand_text(marker + "]"), lines + "]")
 
     def test_terminal_paste_uses_clipboard_for_empty_paste_or_ctrl_v(self):
         import extensions.input as box
